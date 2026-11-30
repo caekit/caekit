@@ -1,8 +1,9 @@
-# Core conformance suite (proposal)
+# Core conformance suite
 
-> **Status: proposal, not accepted.** No test of this suite exists yet. The maintainer
-> decides the items in [section 5](#5-decisions-for-the-maintainer) before any test is
-> written; [Next steps](#next-steps) gives the order of work after that. The suite serves
+> **Status: accepted, not yet implemented.** The maintainer took the decisions of
+> [section 5](#5-decisions) on 30 November 2026, each as recommended, and they are recorded
+> in [ROADMAP.md, Decisions taken](ROADMAP.md#decisions-taken). No test of this suite
+> exists yet; [Next steps](#next-steps) gives the order of work. The suite serves
 > Phase 1 of the [roadmap](ROADMAP.md#phase-1-architecture-numerics-elements-and-interop):
 > it fixes, test-first, what the core layer (sparse linear solvers, FE discretization,
 > mesh handling) must always satisfy, so that the in-house direct solver is developed to
@@ -44,12 +45,12 @@ The acceptance criteria are in the next table. LAPACK's shipped threshold is THR
 |---|---|---|---|---|
 | C1 | Solution residual ratio ‖b−Ax‖₁ / (‖A‖₁‖x‖₁ε), with no factor n; returns 1/ε if ‖A‖ or ‖x‖ is 0 | < THRESH | direct solvers | DGET02 [V] |
 | C2 | Normwise backward error η = ‖b−Ax‖ / (‖A‖‖x‖+‖b‖) | direct: η/ε < THRESH. Iterative: η ≤ requested rtol, which with atol = 0 follows from ‖r‖ ≤ rtol‖b‖ [D] | all solvers | Rigal–Gaches 1967 [S]; Higham 2002 Thm 7.1 [S] |
-| C3 | Componentwise ω = maxᵢ \|b−Ax\|ᵢ / (\|A\|\|x\|+\|b\|)ᵢ, with the DGERFS SAFE1/SAFE2 guard. DGERFS sets NZ = N+1 in its code; using row nnz + 1 is a CAEKit adaptation | DGET07-2 form < THRESH for direct solvers; report-only for iterative solvers (decision D3) | all solvers | Oettli–Prager 1964 [S]; dgerfs.f, dget07.f [V] |
+| C3 | Componentwise ω = maxᵢ \|b−Ax\|ᵢ / (\|A\|\|x\|+\|b\|)ᵢ, with the DGERFS SAFE1/SAFE2 guard. DGERFS sets NZ = N+1 in its code; using row nnz + 1 is a CAEKit adaptation | DGET07-2 form < THRESH for direct solvers; report-only for iterative solvers (decision 3) | all solvers | Oettli–Prager 1964 [S]; dgerfs.f, dget07.f [V] |
 | C4 | Reconstruction ratio ‖PAPᵀ − LDLᵀ‖₁ / (n‖A‖₁ε) (LU form: PAQ − LU). In addition, every entry outside the predicted pattern must be exactly 0 | < THRESH | factorizations | DGET01/DPOT01/DSYT01 [V] |
 | C5 | Forward error ‖x−x*‖∞·RCOND / (‖x*‖∞ε), with RCOND **exact** (analytic, or from an explicit inverse as DCHKGE does), not estimated | < THRESH | manufactured x* | DGET04, dchkge.f [V] |
 | C6 | Inertia (n₊, n₋, n₀) of D equals the analytic count exactly. Count each 2×2 block by its eigenvalues: Bunch–Kaufman blocks give (1,1), threshold 2×2 pivots need not [D] | exact integers | indefinite LDLᵀ | Sylvester; Bunch–Kaufman 1977 [S] |
 | C7 | Structural checks: the permutation is a bijection; symbolic pattern and column counts equal brute-force elimination; analytic fill on arrowhead, tree and band families. AMD's `AMD_LNZ` is only an upper bound and is never used as the reference | exact | ordering, symbolic | amd.h, AMD user guide [V] |
-| C8 | Singular input: breakdown at the predicted pivot index (as DCHKGE checks INFO = IZERO); no field. Note that DGESVX's INFO = N+1 is a *warning* that still returns x, so CAEKit must decide between refusing and flagging (decision D4) | stop reason plus index | all solvers | dchkge.f, dgesvx.f [V] |
+| C8 | Singular input: breakdown at the predicted pivot index (as DCHKGE checks INFO = IZERO); no field. Note that DGESVX's INFO = N+1 is a *warning* that still returns x, so CAEKit must decide between refusing and flagging (decision 4) | stop reason plus index | all solvers | dchkge.f, dgesvx.f [V] |
 | C9 | If CAEKit reports a forward-error bound FERR: ‖x−x*‖∞ / (‖x‖∞·FERR) < 1 | < 1 | optional | DGET07 test 1 [V] |
 | C10 | Refinement: DGERFS stops when BERR ≤ ε, when BERR fails to halve, or after 5 steps. BERR is **not** guaranteed monotone, so return the iterate with the smallest ω | rule | refinement | dgerfs.f [V] |
 | C11 | Determinism: SHA-256 (`sha2` is already a workspace dependency) over the f64 bits of perm, L, D, x and the Convergence record is equal across two runs, native vs WASI, and a committed golden value. Any NaN is a breakdown. Bitwise equality is required only for problems whose generation uses +, −, ×, ÷ and sqrt (no `std` `sin`/`exp`) | equal | all | WASM numerics.rst [V]; Rust RFC 3514 and `core` primitive docs (no implicit FMA contraction; `sin`/`exp` have "unspecified precision") [V] |
@@ -77,7 +78,7 @@ Tiers:
 | G8 | Accuracy traps | Wilkinson matrix: growth 2^(n−1) with diagonal tie-break; at n=60 partial pivoting returns an error of 1.0 with no warning [D]. Hilbert as a **scaled integer** variant (1/(i+j−1) is not representable) [D]. Power-of-two scaling SAS: bitwise y′ = S⁻¹x for the unpivoted SPD path only [D] | Must solve within C5, or flag | CI |
 | G9 | Ordering | Arrowhead (n−1 > 10√n makes the hub dense, ordered last [V]), trees, bands under a fixed scramble; n ≤ a few hundred for brute force | Zero fill; (n−1)(n−2)/2 fill with the hub first [D] | CI |
 
-The minimum-degree fill measured during the research run (SuperLU MMD as a stand-in for AMD) depends on whether the assembled 0.0 entries are kept. For G1 at k=16, nnz(L) is 426479 with the structural pattern and 366602 with the numeric pattern [D]. `SparseAssembly` currently drops explicit zeros (lib.rs:209) [V]. See decision D6.
+The minimum-degree fill measured during the research run (SuperLU MMD as a stand-in for AMD) depends on whether the assembled 0.0 entries are kept. For G1 at k=16, nnz(L) is 426479 with the structural pattern and 366602 with the numeric pattern [D]. `SparseAssembly` currently drops explicit zeros (lib.rs:209) [V]. See decision 6.
 
 ### 2b. SuiteSparse collection
 
@@ -133,19 +134,21 @@ The CG iteration bound ⌈½√κ ln(2/ε)⌉ applies to the A-norm error, not t
 | Matrix-level timings | Local harness in the conformance crate; caekit-bench times only whole models [V] | Speed is compared only after accuracy passes |
 | Direct-solver stop reasons | A new `StopReason` variant (or stage record) is additive, so update docs/model.md, the TypeScript declarations and CHANGELOG [V] | Settles the ROADMAP open decision "Convergence of non-iterative stages" |
 
-## 5. Decisions for the maintainer
+## 5. Decisions
 
-1. **THRESH**: adopt LAPACK's 30 for C1, C3, C4 and C5, citing dtest.in. *Recommend yes.*
-2. **CG gate**: C2 with rtol plus C12; C1/C5 only as a cond·η check. *Recommend yes.*
-3. **Componentwise ω**: a gate for direct solvers, report-only for iterative ones. *Recommend yes*, with row nnz + 1 in the guard documented as a CAEKit adaptation.
-4. **Near-singular result (RCOND < ε)**: refuse, or return x with a flag as DGESVX does? *Recommend refuse with no field*, which matches AGENTS.md "never return a field from an unconverged stage".
-5. **Determinism oracle**: SHA-256 golden hashes, bitwise native = WASI, for polynomial and generated problems only. Trigonometric MMS uses a tolerance. *Recommend yes.*
-6. **Symbolic pattern**: structural element graph or numeric nonzeros, given that `SparseAssembly` drops exact zeros? *Recommend structural*: it keeps the pattern independent of values and of cancellation, and suits the scaling test. This needs a change to assembly storage.
-7. **Collection matrices**: the CI list in §2b (about 21 matrices). Download at test time only as a pinned cache fill; mirror the CI set as a release asset with CC-BY attribution and a NOTICE; never inside a published crate. *Recommend yes*, once `sparse.tamu.edu` is allowed so the manifest can be computed.
-8. **NAFEMS**: cite test numbers and target values, re-derive geometry, generate our own meshes, copy nothing (NAFEMS reuse terms unknown; FeenoX is GPL). Start with T4 and the patch/Lamé cases; LE1 and LE10 after stress recovery exists. Ask legal about quoting targets. *Recommend this order.*
-9. **Collection results vs roadmap**: the roadmap's CG-agreement criterion covers only CAEKit reference models, and step 5 is decided by script-generated benchmark models. Keep collection matrices informative unless ROADMAP.md is changed. *Recommend no roadmap change now.*
-10. **CI sizes**: fix them only after measuring CAEKit's own AMD fill and WASI time. Start with G1 k ≤ 16 and the §2b CI list. *Recommend measuring first.*
-11. **ROADMAP licence note**: name SuiteSparse LDL (LGPL-2.1+) next to CSparse. AMD, CAMD and COLAMD are BSD-3; faer 0.24.4 is MIT [V]. *Recommend yes.*
+Decided on 30 November 2026, each as the research run recommended.
+
+1. **THRESH**: adopt LAPACK's 30 for C1, C3, C4 and C5, citing dtest.in. *Decided: yes.*
+2. **CG gate**: C2 with rtol plus C12; C1/C5 only as a cond·η check. *Decided: yes.*
+3. **Componentwise ω**: a gate for direct solvers, report-only for iterative ones. *Decided: yes*, with row nnz + 1 in the guard documented as a CAEKit adaptation.
+4. **Near-singular result (RCOND < ε)**: refuse, or return x with a flag as DGESVX does? *Decided: refuse with no field*, which matches AGENTS.md "never return a field from an unconverged stage".
+5. **Determinism oracle**: SHA-256 golden hashes, bitwise native = WASI, for polynomial and generated problems only. Trigonometric MMS uses a tolerance. *Decided: yes.*
+6. **Symbolic pattern**: structural element graph or numeric nonzeros, given that `SparseAssembly` drops exact zeros? *Decided: structural*. It keeps the pattern independent of values and of cancellation, and suits the scaling test. This needs a change to assembly storage.
+7. **Collection matrices**: the CI list in §2b (about 21 matrices). Download at test time only as a pinned cache fill; mirror the CI set as a release asset with CC-BY attribution and a NOTICE; never inside a published crate. *Decided: yes*, once `sparse.tamu.edu` is allowed so the manifest can be computed.
+8. **NAFEMS**: cite test numbers and target values, re-derive geometry, generate our own meshes, copy nothing (NAFEMS reuse terms unknown; FeenoX is GPL). Start with T4 and the patch/Lamé cases; LE1 and LE10 after stress recovery exists. Ask legal about quoting targets. *Decided: this order.*
+9. **Collection results vs roadmap**: the roadmap's CG-agreement criterion covers only CAEKit reference models, and step 5 is decided by script-generated benchmark models. Keep collection matrices informative unless ROADMAP.md is changed. *Decided: no roadmap change now.*
+10. **CI sizes**: fix them only after measuring CAEKit's own AMD fill and WASI time. Start with G1 k ≤ 16 and the §2b CI list. *Decided: measure first.*
+11. **ROADMAP licence note**: name SuiteSparse LDL (LGPL-2.1+) next to CSparse. AMD, CAMD and COLAMD are BSD-3; faer 0.24.4 is MIT [V]. *Decided: yes.*
 
 ## 6. Sources
 
@@ -161,16 +164,13 @@ The CG iteration bound ⌈½√κ ln(2/ε)⌉ applies to the A-norm error, not t
 
 ## Next steps
 
-1. The maintainer decides the items of section 5. Record each decision in
-   [ROADMAP.md, Decisions taken](ROADMAP.md#decisions-taken), and change the status note of
-   this page to "accepted".
-2. Add `crates/caekit-conformance` with the harness, criteria C1 to C12 and the generated
+1. Add `crates/caekit-conformance` with the harness, criteria C1 to C12 and the generated
    families G1 to G9, in one change with the pages that AGENTS.md section 3 lists for a new
    crate, and amend the dependency rule in ARCHITECTURE.md that section 4 names. The
    Jacobi-preconditioned conjugate gradient must pass from the first commit, as section 3
    describes. Re-measure every **[D]** figure used in a test, and give the command.
-3. Collection matrices follow once `sparse.tamu.edu` is reachable, so that the SHA-256
+2. Collection matrices follow once `sparse.tamu.edu` is reachable, so that the SHA-256
    manifest can be computed (decision 7).
-4. The direct solver is then developed against the suite, in the order of
+3. The direct solver is then developed against the suite, in the order of
    [Phase 1](ROADMAP.md#phase-1-architecture-numerics-elements-and-interop). Its rows turn
    from honest refusal into verified answers.

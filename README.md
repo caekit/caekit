@@ -107,7 +107,7 @@ reference that the tests compare against.
 | [docs/provenance.md](docs/provenance.md) | Sources of dependencies, inputs and methods |
 | [docs/RELEASING.md](docs/RELEASING.md) | Publishing channels and the release procedure |
 | [docs/benchmarks.md](docs/benchmarks.md) | The benchmark harness, its method and the recorded results |
-| [docs/conformance.md](docs/conformance.md) | Proposed conformance suite of the core layer, awaiting decisions |
+| [docs/conformance.md](docs/conformance.md) | Accepted conformance suite of the core layer, not yet implemented |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Draft roadmap: phases, comparison with a commercial suite, open decisions |
 | [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md) | Rules for human and automated contributors |
 | [SECURITY.md](SECURITY.md) | How to report a vulnerability |
