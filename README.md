@@ -106,6 +106,7 @@ reference that the tests compare against.
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Crates, layering and where a change belongs |
 | [docs/provenance.md](docs/provenance.md) | Sources of dependencies, inputs and methods |
 | [docs/RELEASING.md](docs/RELEASING.md) | Publishing channels and the release procedure |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Draft roadmap: phases, comparison with a commercial suite, open decisions |
 | [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md) | Rules for human and automated contributors |
 | [SECURITY.md](SECURITY.md) | How to report a vulnerability |
 
