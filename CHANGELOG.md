@@ -32,5 +32,11 @@ version 1 of the model document keeps its meaning across all of them.
   wall time of parsing, solving and writing the report, the iterations of each stage, the
   peak resident memory of the process on Linux and the environment, and it rejects a run whose report differs between
   repetitions. The method and the first results are in `docs/benchmarks.md`.
+- `caekit-conformance`, an unpublished conformance suite of the core layer. It judges every
+  solver run on a generated problem from the original matrix as a verified answer, an
+  honest refusal or a wrong answer, with acceptance ratios taken from the LAPACK test
+  routines, and it tests the Jacobi-preconditioned conjugate gradient on the generated
+  families G1 to G9 natively and under WASI. The criteria, problems and measured figures
+  are in `docs/conformance.md`.
 
 [Unreleased]: https://github.com/caekit/caekit/commits/master

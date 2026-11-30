@@ -123,6 +123,7 @@ the same public Rust API. [Architecture](docs/ARCHITECTURE.md)
 | `caekit` | Versioned model, physics dispatch, coupled cases, `solve` and run reports |
 | `caekit-cli` | The `caekit` executable, argument handling and JSON I/O |
 | `caekit-bench` | The benchmark harness; not published ([docs/benchmarks.md](docs/benchmarks.md)) |
+| `caekit-conformance` | The conformance suite of the core layer; not published ([docs/conformance.md](docs/conformance.md)) |
 | `caekit-py` | The Python package `caekit` |
 | `caekit-wasm` | The npm package `caekit-wasm` |
 | `caekit-mechanics` | Axial bar, three-dimensional elasticity and thermal expansion |

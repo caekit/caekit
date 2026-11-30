@@ -11,9 +11,9 @@ artifact, waits for approval on the `release` environment, then publishes:
 | GitHub Releases | `caekit-<target>` | The command-line tool for Linux x86_64 and aarch64 (static musl), macOS arm64 and x86_64, Windows x64, and `caekit-wasm32-wasip1` |
 
 Every crate and package carries the workspace version. `caekit-py` and `caekit-wasm` have
-`publish = false`: they are distributed through PyPI and npm, not crates.io. `caekit-bench`
-and the documentation package `caekit-docs` also have `publish = false` and are not
-distributed at all. The GitHub
+`publish = false`: they are distributed through PyPI and npm, not crates.io. `caekit-bench`,
+the conformance suite `caekit-conformance` and the documentation package `caekit-docs` also
+have `publish = false` and are not distributed at all. The GitHub
 release also carries the wheels, the source distribution, the npm tarball, `SHA256SUMS`
 and build-provenance attestations for every file
 (`gh attestation verify <file> -R caekit/caekit`). PyPI and npm attach their own
