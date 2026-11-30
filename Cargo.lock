@@ -34,6 +34,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "caekit-bench"
+version = "0.1.0"
+dependencies = [
+ "caekit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "caekit-cli"
 version = "0.1.0"
 dependencies = [

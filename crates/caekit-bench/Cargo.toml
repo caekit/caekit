@@ -1,0 +1,24 @@
+[package]
+name = "caekit-bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Measures the wall time and peak memory of the CAEKit reference path on model files"
+readme = "README.md"
+# A development tool: it reads files, uses the clock and starts processes, which the library
+# crates never do. It is not distributed.
+publish = false
+
+[[bin]]
+name = "caekit-bench"
+path = "src/main.rs"
+
+[dependencies]
+caekit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

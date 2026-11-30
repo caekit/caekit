@@ -28,7 +28,7 @@ or output reaches the command-line tool and both bindings without a change to th
 
 ```text
  caekit-cli     caekit-py     caekit-wasm       surfaces: translate documents, no physics
-       \            |            /
+       \            |            /              (caekit-bench, the benchmark tool, sits here too)
                  caekit                         model, dispatch, coupled cases, run report
        /            |            \
 caekit-fluids  caekit-thermal  caekit-mechanics domain solvers
@@ -48,6 +48,7 @@ caekit-fluids  caekit-thermal  caekit-mechanics domain solvers
 | `caekit-mechanics` | mesh, numerics, types | Axial bar, three-dimensional elasticity, thermal expansion from nodal temperatures | crates.io |
 | `caekit` | all of the above | `Model`, `Physics`, `solve`, `RunReport`, and the coupled cases in `caekit::physics` | crates.io |
 | `caekit-cli` | `caekit` | The `caekit` executable: arguments, file I/O, exit codes | crates.io, GitHub Releases |
+| `caekit-bench` | `caekit` | The benchmark harness: wall time, iterations and peak memory of the reference path ([benchmarks.md](benchmarks.md)) | Not published |
 | `caekit-py` | `caekit` | The Python package `caekit` (PyO3, abi3) | PyPI |
 | `caekit-wasm` | `caekit` | The npm package `caekit-wasm` (wasm-bindgen) and its TypeScript declarations | npm |
 
