@@ -1,6 +1,7 @@
 # Roadmap (draft)
 
-> **Status: draft proposal.** Nothing here is decided until a maintainer accepts it.
+> **Status: draft proposal.** Only the items under [Decisions taken](#decisions-taken) are
+> decided; the rest waits for a maintainer to accept it.
 > The phases set an order, not dates. Items that would change a principle are listed under
 > [Open decisions](#open-decisions) and are not settled.
 >
@@ -18,6 +19,17 @@
   independent reference.
 - The differentiator is transparency, not feature count: true residuals, signed balances,
   model digests, and no fields from a run that did not converge.
+
+## Priority
+
+Decided: the accuracy and the speed of each computation come before the number of
+capabilities.
+
+| Order | Priority | What it means for the plan |
+| --- | --- | --- |
+| 1 | Accuracy | Every method meets its independent reference, its refinement order and its true residual before anything is built on it. |
+| 2 | Speed | Every numerical method has a benchmark on the reference models, recorded with the hardware, operating system, toolchain and command ([AGENTS.md section 4](../AGENTS.md#4-evidence)). A change that slows a recorded benchmark states the measured cost and the reason. Speed comes first from algorithms on the serial reference path; parallel execution stays an [open decision](#open-decisions). |
+| 3 | Breadth | A phase that adds physics starts only when the numerics it needs are verified and measured. The most demanding capabilities may use a specialised method instead of a general one. |
 
 ## Principles that do not change
 
@@ -55,7 +67,7 @@ How to read the columns:
 | Mechanical linear static | `K u = f`, reactions, stress | Linear (4-node) tetrahedra, axial bar, signed balances | Fits | P0 |
 | Element library (SOLID186/187, BEAM188, SHELL181) | Quadratic solids, hexahedra, beams, shells | Linear tetrahedra and line elements | Fits | P1, P2 |
 | Composites (ACP) | Layered shells, failure criteria | None | Fits | P4 |
-| Sparse direct, PCG, Lanczos | Direct, iterative and eigen solvers | Jacobi-preconditioned CG (SPD only) | Needs decision: direct solver | P1 |
+| Sparse direct, PCG, Lanczos | Direct, iterative and eigen solvers | Jacobi-preconditioned CG (SPD only) | Fits (in-house direct solver, [decided](#decisions-taken)) | P1 |
 | Modal, buckling, harmonic, response spectrum | Eigenproblems, frequency response, mode combination | None | Needs decision: complex results (harmonic) | P2 |
 | Rotordynamics | Gyroscopic eigenproblem, Campbell diagram | None | Needs decision: complex results | Later |
 | Submodeling | Cut-boundary displacements taken from a coarse model | None | Fits | P2 |
@@ -151,7 +163,15 @@ The P0 rows of the map are similar as well.
   - `caekit-electromagnetics`.
   - An existing kind moves to `caekit-fem` only if its reports stay bitwise identical.
 - **Deliverables:**
-  - Sparse LDLᵀ with pivoting for symmetric indefinite systems, plus LU.
+  - A benchmark harness outside the library crates: time and memory of each stage on the
+    reference models, natively, recorded as [Priority](#priority) requires.
+  - An in-house sparse direct solver ([decided](#decisions-taken)), built in this order:
+    1. Fill-reducing ordering (approximate minimum degree) and symbolic analysis.
+    2. Simplicial LDLᵀ for symmetric positive definite systems.
+    3. Pivoting for symmetric indefinite systems (contact, mixed formulations).
+    4. LU for nonsymmetric systems.
+    5. Supernodal factorization, once the benchmarks show that the simplicial
+       factorization limits the reference models.
   - GMRES or BiCGStab with ILU.
   - A generalized eigen solver.
   - Quadratic tetrahedra, hexahedra, and triangles for 2D and axisymmetric cases.
@@ -161,9 +181,12 @@ The P0 rows of the map are similar as well.
   - Electrostatics and DC conduction.
   - One-way Joule heating in `caekit::physics`.
 - **Prerequisites:**
-  - Open decisions on the direct solver and on the convergence of non-iterative stages.
+  - Open decision on the convergence of non-iterative stages.
   - The crate layout accepted in [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Exit criteria:**
+  - The direct solver gives bitwise-identical results on every CI host and under WASI, and
+    agrees with the existing conjugate gradient on every reference model that both solve.
+  - Each direct-solver stage has a recorded benchmark before the next stage starts.
   - Direct and eigen stages report a threshold, stop reasons (pivot breakdown) and the
     recomputed residual (‖b − Ax‖, ‖Kx − λMx‖), all defined in [model.md](model.md).
   - Quadratic elements show the expected order.
@@ -322,11 +345,20 @@ This phase can run alongside Phase 2.
   - Accelerated backends reproduce the reference report under the agreed rule.
   - The project document has a stable digest.
 
+## Decisions taken
+
+| Decision | Choice | Reason |
+| --- | --- | --- |
+| Priority | Accuracy, then speed, then breadth ([Priority](#priority)) | The value of CAEKit is a result that can be trusted and reproduced. |
+| Direct solver | In-house, simplicial first, supernodal only when benchmarks require it ([Phase 1](#phase-1-architecture-numerics-elements-and-interop)) | It keeps the reference path deterministic and free of dependencies. The reference models are small, and the simplicial factorization is the part of a direct solver that is simplest to verify. `faer` (MIT) stays a candidate for the supernodal stage if an in-house one cannot meet a measured need, with default features off, no runtime SIMD or FMA dispatch and bitwise-identical results on CI hosts. |
+
+Methods are taken from published sources and cited in [provenance.md](provenance.md) when
+they are implemented. No code is ported from CSparse, which is LGPL-licensed.
+
 ## Open decisions
 
 | Decision | Options | Blocks |
 | --- | --- | --- |
-| Direct solver | `faer` (MIT) with default features off, `rust-version` respected, and no runtime SIMD or FMA dispatch on the reference path; or an in-house supernodal or multifrontal solver. Either way, no CPU-dependent kernels and bitwise-identical results on CI hosts. | P1 |
 | Convergence of non-iterative stages | A `Convergence` with a threshold, the recomputed residual and a pivot-breakdown stop reason; or a new additive stage record. Covers direct, eigen, explicit, FDTD and ray tracing. | P1, P6, FDTD |
 | Deterministic math | A pure-Rust `libm` for transcendentals in library crates; or the platform libm with a stated tolerance | P4 onwards (hyperelasticity, kinetics, turbulence) |
 | Agreement for chaotic runs | Statistics-based comparison; or exclude chaotic methods | LES, DEM, explicit dynamics with contact |
