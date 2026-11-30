@@ -180,8 +180,29 @@ fn marks_a_run_without_convergence() {
     assert!(table.contains("| `axial_bar.json` |"), "{table}");
 }
 
-/// File names are passed to the measuring process as they are, without a UTF-8 conversion.
+/// An argument that is not UTF-8 is a file name, not a reason to panic: the harness reports
+/// the missing file with exit code 1. This needs no such file to exist, so it runs on every Unix.
 #[cfg(unix)]
+#[test]
+fn reports_a_missing_file_whose_name_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let output = Command::new(env!("CARGO_BIN_EXE_caekit-bench"))
+        .current_dir(root())
+        .arg(std::ffi::OsStr::from_bytes(b"examples/missing_\xff.json"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("examples/missing_"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+/// File names are passed to the measuring process as they are, without a UTF-8 conversion.
+/// Linux only: the macOS file system refuses to create a name that is not UTF-8
+/// (`EILSEQ`, "Illegal byte sequence", seen on the macOS CI runner).
+#[cfg(target_os = "linux")]
 #[test]
 fn measures_a_file_name_that_is_not_utf8() {
     use std::os::unix::ffi::OsStrExt;
