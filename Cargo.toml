@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/caekit",
+    "crates/caekit-bench",
     "crates/caekit-cli",
     "crates/caekit-fluids",
     "crates/caekit-mechanics",

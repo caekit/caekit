@@ -28,5 +28,9 @@ version 1 of the model document keeps its meaning across all of them.
 - npm package `caekit-wasm` for Node.js and browsers: `solve`, `check` and `version`, with
   TypeScript declarations of the result document.
 - Native and WASI builds that agree to a relative 1e-10 on every reference model.
+- `caekit-bench`, an unpublished benchmark harness. For each model file, it records the
+  wall time of parsing, solving and writing the report, the iterations of each stage, the
+  peak resident memory of the process on Linux and the environment, and it rejects a run whose report differs between
+  repetitions. The method and the first results are in `docs/benchmarks.md`.
 
 [Unreleased]: https://github.com/caekit/caekit/commits/master
