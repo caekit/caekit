@@ -132,6 +132,14 @@ pub struct Convergence {
 }
 
 /// Sparse triplet accumulation with deterministic row and column ordering.
+///
+/// The assembly stores the structural pattern: every position passed to
+/// [`SparseAssembly::add`] stays stored, even when its accumulated value is exactly 0.0 (for
+/// example the face- and body-diagonal couplings of a linear tetrahedral Laplacian on a Kuhn
+/// mesh). The pattern therefore depends only on the sequence of `add` calls, not on values or
+/// cancellation. The conjugate gradient solve skips stored entries equal to 0.0 when it multiplies,
+/// which leaves the product with any finite vector unchanged, because `0.0 * x` is a zero for
+/// every finite `x`.
 pub struct SparseAssembly {
     rows: Vec<BTreeMap<usize, f64>>,
     invalid: bool,
@@ -206,6 +214,8 @@ impl CsrMatrix {
                 if i == j {
                     matrix.diagonal[i] = entry;
                 }
+                // An exact zero adds nothing to a product with finite operands; skipping it keeps
+                // the multiplication cost and the rounding-operation count of the nonzeros only.
                 if entry != 0.0 {
                     matrix.columns.push(j);
                     matrix.entries.push(entry);
@@ -476,5 +486,25 @@ impl ConstrainedSystem {
             .map(|(value, index)| value.unwrap_or_else(|| free[index.unwrap()]))
             .collect();
         (full, convergence)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assembly_keeps_positions_that_accumulate_to_zero() {
+        let mut assembly = SparseAssembly::new(2);
+        assembly.add(0, 0, 2.0);
+        assembly.add(0, 1, 1.5);
+        assembly.add(0, 1, -1.5);
+        assembly.add(1, 1, 2.0);
+        assert_eq!(assembly.rows[0].get(&1), Some(&0.0));
+        assert_eq!(assembly.rows[1].len(), 1);
+
+        let matrix = CsrMatrix::from_rows(assembly.rows);
+        assert_eq!(matrix.columns, [0, 1]);
+        assert_eq!(matrix.diagonal, [2.0, 2.0]);
     }
 }

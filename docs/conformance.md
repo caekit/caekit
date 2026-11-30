@@ -78,7 +78,7 @@ Tiers:
 | G8 | Accuracy traps | Wilkinson matrix: growth 2^(n−1) with diagonal tie-break; at n=60 partial pivoting returns an error of 1.0 with no warning [D]. Hilbert as a **scaled integer** variant (1/(i+j−1) is not representable) [D]. Power-of-two scaling SAS: bitwise y′ = S⁻¹x for the unpivoted SPD path only [D] | Must solve within C5, or flag | CI |
 | G9 | Ordering | Arrowhead (n−1 > 10√n makes the hub dense, ordered last [V]), trees, bands under a fixed scramble; n ≤ a few hundred for brute force | Zero fill; (n−1)(n−2)/2 fill with the hub first [D] | CI |
 
-The minimum-degree fill measured during the research run (SuperLU MMD as a stand-in for AMD) depends on whether the assembled 0.0 entries are kept. For G1 at k=16, nnz(L) is 426479 with the structural pattern and 366602 with the numeric pattern [D]. `SparseAssembly` currently drops explicit zeros (lib.rs:209) [V]. See decision 6.
+The minimum-degree fill measured during the research run (SuperLU MMD as a stand-in for AMD) depends on whether the assembled 0.0 entries are kept. For G1 at k=16, nnz(L) is 426479 with the structural pattern and 366602 with the numeric pattern [D]. `SparseAssembly` already stores every added position, including those that accumulate to exactly 0.0; only the compressed copy that the conjugate gradient multiplies with skips them, which does not change any product (see the rustdoc of `SparseAssembly`). See decision 6.
 
 ### 2b. SuiteSparse collection
 
@@ -143,7 +143,7 @@ Decided on 30 November 2026, each as the research run recommended.
 3. **Componentwise ω**: a gate for direct solvers, report-only for iterative ones. *Decided: yes*, with row nnz + 1 in the guard documented as a CAEKit adaptation.
 4. **Near-singular result (RCOND < ε)**: refuse, or return x with a flag as DGESVX does? *Decided: refuse with no field*, which matches AGENTS.md "never return a field from an unconverged stage".
 5. **Determinism oracle**: SHA-256 golden hashes, bitwise native = WASI, for polynomial and generated problems only. Trigonometric MMS uses a tolerance. *Decided: yes.*
-6. **Symbolic pattern**: structural element graph or numeric nonzeros, given that `SparseAssembly` drops exact zeros? *Decided: structural*. It keeps the pattern independent of values and of cancellation, and suits the scaling test. This needs a change to assembly storage.
+6. **Symbolic pattern**: structural element graph or numeric nonzeros? *Decided: structural*. It keeps the pattern independent of values and of cancellation, and suits the scaling test. The research run assumed this needed a change to assembly storage; it does not, because `SparseAssembly` already keeps every added position.
 7. **Collection matrices**: the CI list in §2b (about 21 matrices). Download at test time only as a pinned cache fill; mirror the CI set as a release asset with CC-BY attribution and a NOTICE; never inside a published crate. *Decided: yes*, once `sparse.tamu.edu` is allowed so the manifest can be computed.
 8. **NAFEMS**: cite test numbers and target values, re-derive geometry, generate our own meshes, copy nothing (NAFEMS reuse terms unknown; FeenoX is GPL). Start with T4 and the patch/Lamé cases; LE1 and LE10 after stress recovery exists. Ask legal about quoting targets. *Decided: this order.*
 9. **Collection results vs roadmap**: the roadmap's CG-agreement criterion covers only CAEKit reference models, and step 5 is decided by script-generated benchmark models. Keep collection matrices informative unless ROADMAP.md is changed. *Decided: no roadmap change now.*
