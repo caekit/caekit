@@ -7,12 +7,14 @@
 //! [`symmetry_ratio_table`] prints the measured `‖A − Aᵀ‖_F / ‖A‖_F` table of the page; run it
 //! with `cargo test -p caekit-conformance --test convection -- --ignored --nocapture`.
 
+use caekit_conformance::criteria::Criterion;
 use caekit_conformance::generate::convection::{
     CubeConvection, convection_diffusion_1d, convection_diffusion_cube, exact_ratio_solution,
     frobenius_norm, skew_norm, velocity_for_ratio,
 };
-use caekit_conformance::harness::{JacobiPcg, Problem, Verdict, assess};
-use caekit_conformance::matrix::{SparseMatrix, vector_norm_inf};
+use caekit_conformance::generate::cube::{CubeFamily, dirichlet_laplacian};
+use caekit_conformance::harness::{ExactSolution, JacobiPcg, Problem, Verdict, assess};
+use caekit_conformance::matrix::SparseMatrix;
 use caekit_numerics::{StopReason, norm};
 
 /// The ratios `r = p/q` checked in one dimension, with their signed cell Péclet numbers
@@ -114,6 +116,17 @@ fn invalid_generator_inputs_are_rejected() {
     assert!(velocity_for_ratio(10, 1.0, -1, 1).is_none());
     assert!(velocity_for_ratio(10, 1.0, 0, 1).is_none());
     assert!(velocity_for_ratio(10, 1.0, 1, 0).is_none());
+    // The extreme i64 inputs neither overflow nor give a value: |p| + q exceeds 2^53, where the
+    // conversion of p ± q to binary64 would add a rounding the rustdoc does not count.
+    assert!(velocity_for_ratio(10, 1.0, i64::MAX, 1).is_none());
+    assert!(velocity_for_ratio(10, 1.0, i64::MIN, 1).is_none());
+    assert!(velocity_for_ratio(10, 1.0, 1, i64::MAX).is_none());
+    assert!(velocity_for_ratio(10, 1.0, (1 << 53) - 1, 1).is_some());
+    assert!(velocity_for_ratio(10, 1.0, 1 << 53, 1).is_none());
+    // On a 32-bit target no usize exceeds 2^53.
+    if let Ok(cells) = usize::try_from((1_u64 << 53) + 1) {
+        assert!(velocity_for_ratio(cells, 1.0, 3, 1).is_none());
+    }
     assert!(convection_diffusion_cube(1, 1.0, [1.0; 3]).is_none());
     assert!(convection_diffusion_cube(65, 1.0, [1.0; 3]).is_none());
     assert!(convection_diffusion_cube(4, -1.0, [1.0; 3]).is_none());
@@ -212,9 +225,14 @@ fn the_cube_convection_part_is_skew_symmetric() {
                 );
                 worst = worst.max(sum / scale_ij);
             }
-            // Measured: at most 0.22ε of the magnitude bound for k = 2, 4, 8, far inside the
-            // allowance.
-            assert!(worst < TERM_ALLOWANCE, "measured {worst:e}");
+            // Measured: at most 0.218ε of the magnitude bound for k = 2, 4, 8 (0.068ε at k = 2,
+            // s = 1). The per-entry check above allows 64ε; this gate at ε/2 is not a rounding
+            // bound but guards the measured figure, so a change of the assembly that doubles the
+            // skew defect fails here although it stays inside the allowance.
+            assert!(
+                worst <= 0.5 * f64::EPSILON,
+                "k={divisions} s={scale}: measured {worst:e}"
+            );
             // With one interior vertex (k = 2) the matrix is 1 x 1 and trivially symmetric.
             assert_eq!(system.matrix.is_symmetric(), divisions == 2);
         }
@@ -325,6 +343,58 @@ fn the_affine_field_satisfies_every_interior_row() {
     }
 }
 
+/// A rigorous upper bound of `‖A⁻¹‖∞` for the 3D system with ε = 1 m²/s, whatever w is.
+///
+/// With `H = (A + Aᵀ)/2`, `xᵀ A x = xᵀ H x ≥ λ_min(H) ‖x‖₂²`, so `‖A x‖₂ ≥ λ_min(H) ‖x‖₂` and
+/// `‖A⁻¹‖₂ ≤ 1/λ_min(H)` once `λ_min(H) > 0`; `‖A⁻¹‖∞ ≤ √n ‖A⁻¹‖₂` for every n × n matrix. In
+/// exact arithmetic H is εK, because C is skew on the interior (module rustdoc of the generator),
+/// and εK is the G1 Kuhn Laplacian, h times the 7-point stencil S. The assembled H differs from S
+/// by the rounding of K and of the skew part of C, so `λ_min(H)` is bounded below by Weyl's
+/// inequality: `λ_min(H) ≥ λ_min(S) − ‖H − S‖₂`, with `‖H − S‖₂ ≤ ‖H − S‖∞` for the symmetric
+/// difference. `λ_min(S)` is `CubeFamily::stencil_lambda_min_lower_bound`, and
+/// `‖S_fl − S‖∞` of the rounded stencil is `CubeLaplacian::stencil_rounding_bound`.
+///
+/// Each term `|fl((aᵢⱼ + aⱼᵢ)/2) − sᵢⱼ|` is computed with two roundings, an error of at most
+/// `u (|aᵢⱼ| + |aⱼᵢ|)/2 + u` times the term; the sum over at most 15 positions adds `γ₁₅`.
+/// `ε Σ (|aᵢⱼ| + |aⱼᵢ|)` and the factor `1 + 32ε` cover both. The square root and the quotient
+/// add 4ε at most, as in `CubeLaplacian::inverse_norm_inf_bound`.
+fn inverse_norm_inf_bound(system: &CubeConvection, diffusivity: f64) -> f64 {
+    assert_eq!(
+        diffusivity, 1.0,
+        "the stencil comparison holds for ε = 1 m²/s"
+    );
+    let k = system.divisions;
+    let kuhn = dirichlet_laplacian(CubeFamily::Kuhn, k).expect("2 <= k <= 64");
+    assert_eq!(kuhn.interior, system.interior, "the same unknown numbering");
+    let stencil = kuhn.stencil();
+    let a = &system.matrix;
+    let mut deviation = 0.0_f64;
+    for row in 0..a.size() {
+        let mut columns = a.row(row).0.to_vec();
+        columns.extend_from_slice(stencil.row(row).0);
+        columns.sort_unstable();
+        columns.dedup();
+        let (sum, magnitude) = columns
+            .iter()
+            .fold((0.0, 0.0), |(sum, magnitude), &column| {
+                let (upper, lower) = (a.get(row, column), a.get(column, row));
+                let term = ((upper + lower) / 2.0 - stencil.get(row, column)).abs();
+                (sum + term, magnitude + upper.abs() + lower.abs())
+            });
+        deviation = deviation.max(sum * (1.0 + 32.0 * f64::EPSILON) + f64::EPSILON * magnitude);
+    }
+    let lambda = CubeFamily::Kuhn
+        .stencil_lambda_min_lower_bound(k)
+        .expect("2 <= k <= 64")
+        - deviation
+        - kuhn.stencil_rounding_bound();
+    assert!(
+        lambda > 0.0,
+        "k={k}: no positive lower bound of lambda_min(H)"
+    );
+    (a.size() as f64).sqrt() / lambda * (1.0 + 4.0 * f64::EPSILON)
+}
+
 #[test]
 fn cube_conjugate_gradient_verifies_or_refuses() {
     // x* with entries 0, 1, 2, so b = A x* is computed in binary64 with rounding.
@@ -339,12 +409,18 @@ fn cube_conjugate_gradient_verifies_or_refuses() {
         let system = convection_diffusion_cube(4, 1.0, velocity(scale)).expect("valid inputs");
         let x: Vec<f64> = (0..system.matrix.size()).map(|i| (i % 3) as f64).collect();
         let rhs = system.matrix.multiply(&x);
+        let inverse_norm_inf = inverse_norm_inf_bound(&system, 1.0);
         let problem = Problem {
             singular_pivot: None,
             name: format!("G6 cube k=4 s={scale}"),
             matrix: system.matrix,
             rhs,
-            exact: None,
+            exact: Some(ExactSolution {
+                x: x.clone(),
+                rhs_rounded: true,
+                inverse_norm_inf: Some(inverse_norm_inf),
+                rcond: None,
+            }),
         };
         let assessment = assess(&JacobiPcg::default(), &problem);
         let record = &assessment.run.convergence;
@@ -363,15 +439,15 @@ fn cube_conjugate_gradient_verifies_or_refuses() {
         };
         assert_eq!(assessment.verdict, expected, "s={scale}");
         if stop_reason == StopReason::Converged {
-            let error = assessment
-                .run
-                .x
+            // The harness held ‖x − x*‖∞ to the forward error bound with the ‖A⁻¹‖∞ bound of
+            // `inverse_norm_inf_bound` (11.83 here: √27 over λ_min ≥ 0.4393). Measured: error
+            // 7.60e-11 against the limit 7.02e-10, so the check has a nonzero value to judge.
+            let check = assessment
+                .checks
                 .iter()
-                .zip(&x)
-                .map(|(a, b)| a - b)
-                .collect::<Vec<_>>();
-            // Reported only: no bound of ‖A⁻¹‖∞ is attached to this problem.
-            assert!(vector_norm_inf(&error).is_finite());
+                .find(|check| check.criterion == Criterion::ForwardErrorBound)
+                .expect("the problem carries an inverse norm bound");
+            assert!(check.holds && check.value > 0.0, "s={scale}: {check:?}");
         }
     }
 }

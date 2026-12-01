@@ -7,7 +7,9 @@
 //! elimination with partial pivoting written here ([`partial_pivoting_solve`]), which documents
 //! the trap that the coming direct solver must not fall into silently.
 
-use caekit_conformance::criteria::{Criterion, normwise_backward_error};
+use std::cmp::Ordering;
+
+use caekit_conformance::criteria::{Criterion, forward_error_bound, normwise_backward_error};
 use caekit_conformance::digest::RunDigest;
 use caekit_conformance::generate::mesh::{
     CubeSplit, is_boundary_vertex, laplacian_triplets, restrict, unit_cube,
@@ -300,6 +302,188 @@ fn the_hilbert_inverse_norm_bound_is_an_upper_bound() {
     }
 }
 
+/// A nonnegative integer below `2^320`, five 64-bit limbs with the least significant first: wide
+/// enough to compare a binary64 value exactly with a quotient of the integers of this file.
+#[derive(Clone, Copy)]
+struct Wide([u64; 5]);
+
+impl Wide {
+    fn new(value: u128) -> Self {
+        Self([value as u64, (value >> 64) as u64, 0, 0, 0])
+    }
+
+    /// `self · factor`, exact.
+    ///
+    /// # Panics
+    ///
+    /// If the product reaches `2^320`.
+    fn times(self, factor: u128) -> Self {
+        let parts = [factor as u64, (factor >> 64) as u64];
+        let mut limbs = [0_u64; 7];
+        for (i, &a) in self.0.iter().enumerate() {
+            let mut carry = 0_u128;
+            for (j, &b) in parts.iter().enumerate() {
+                let sum = u128::from(a) * u128::from(b) + u128::from(limbs[i + j]) + carry;
+                limbs[i + j] = sum as u64;
+                carry = sum >> 64;
+            }
+            let mut k = i + 2;
+            while carry != 0 {
+                let sum = u128::from(limbs[k]) + carry;
+                limbs[k] = sum as u64;
+                carry = sum >> 64;
+                k += 1;
+            }
+        }
+        assert!(limbs[5] == 0 && limbs[6] == 0, "Wide overflow");
+        Self([limbs[0], limbs[1], limbs[2], limbs[3], limbs[4]])
+    }
+
+    /// `self · 2^bits`, exact.
+    fn shifted(self, bits: u32) -> Self {
+        (0..bits).fold(self, |value, _| value.times(2))
+    }
+
+    fn compare(self, other: Self) -> Ordering {
+        self.0.iter().rev().cmp(other.0.iter().rev())
+    }
+}
+
+/// Whether the positive normal `value` lies in `[(P/Q)(1 − below ε), (P/Q)(1 + above ε)]`, with
+/// `P` and `Q` the products of `numerator` and `denominator`, decided exactly in integers.
+///
+/// With `value = m 2^e`, `m` the 53-bit significand, the condition `value ≥ (P/Q)(1 − b 2^−52)`
+/// is `m Q 2^(52 + e) ≥ P (2^52 − b)`; multiplying both sides by `2^max(−e, 0)` leaves only
+/// integers, and likewise for the upper end.
+fn within(value: f64, numerator: &[u128], denominator: &[u128], below: u64, above: u64) -> bool {
+    assert!(
+        value.is_normal() && value > 0.0,
+        "{value} is not positive and normal"
+    );
+    let bits = value.to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as i32 - 1075;
+    let mantissa = u128::from((bits & ((1 << 52) - 1)) | (1 << 52));
+    let product = |factors: &[u128]| factors.iter().fold(Wide::new(1), |w, &f| w.times(f));
+    let (p, q) = (product(numerator), product(denominator));
+    let left = q
+        .times(mantissa)
+        .shifted(52 + exponent.max(0).unsigned_abs());
+    let right = |offset: u128| p.times(offset).shifted(exponent.min(0).unsigned_abs());
+    let one = 1_u128 << 52;
+    left.compare(right(one - u128::from(below))) != Ordering::Less
+        && left.compare(right(one + u128::from(above))) != Ordering::Greater
+}
+
+#[test]
+fn the_exact_comparison_is_exact() {
+    // 1/3 rounds to the nearest binary64, within u = ε/2 of 1/3 but not equal to it.
+    let third = 1.0 / 3.0;
+    assert!(within(third, &[1], &[3], 1, 1));
+    assert!(!within(third, &[1], &[3], 0, 0));
+    assert!(within(0.75, &[3], &[4], 0, 0));
+    assert!(within(3.0 * 2.0_f64.powi(100), &[3 << 100], &[1], 0, 0));
+    // The neighbours of 0.75 = 3/4 are 0.75 ± 2^−53 = (3/4)(1 ± (2/3) ε).
+    let ulp = power_of_two(-53).expect("normal");
+    let (up, down) = (0.75 + ulp, 0.75 - ulp);
+    assert!(!within(up, &[3], &[4], 0, 0));
+    assert!(within(up, &[3], &[4], 0, 1));
+    assert!(!within(down, &[3], &[4], 0, 1));
+    assert!(within(down, &[3], &[4], 1, 0));
+}
+
+// C5 needs RCOND, and the forward error bound ‖A⁻¹‖∞; both come from the generators. Each is
+// compared here exactly with the rationals: RCOND with the rustdoc's claim of a relative error
+// below 2ε, and the bound of ‖A⁻¹‖∞ with the interval [exact, exact (1 + 8ε)] derived in the
+// rustdoc of `ScaledHilbert::inverse_norm_inf_upper`.
+#[test]
+fn the_hilbert_rcond_and_inverse_bound_match_the_exact_rationals() {
+    for n in 1..=20 {
+        let hilbert = ScaledHilbert::new(n).expect("1 <= n <= 20");
+        let scale = hilbert.scale.unsigned_abs();
+        let norm = hilbert.row_sum_max().unsigned_abs();
+        let inverse = hilbert.inverse_row_sum_max().unsigned_abs();
+        // ‖H'‖∞ is the absolute sum of the first row of the matrix as stored; its partial sums
+        // are integers below 2^53, so the binary64 norm is exact.
+        assert_eq!(hilbert.matrix.norm_inf(), norm as f64, "n={n}");
+        assert!(
+            within(hilbert.rcond(), &[scale], &[norm, inverse], 2, 2),
+            "n={n}: RCOND {:e} not within 2 eps of L / (||H'|| S)",
+            hilbert.rcond()
+        );
+        assert!(
+            within(hilbert.inverse_norm_inf_upper(), &[inverse], &[scale], 0, 8),
+            "n={n}: ||H'^-1|| bound not in [S/L, S/L (1 + 8 eps)]"
+        );
+    }
+}
+
+#[test]
+fn the_badly_scaled_inverse_and_rcond_are_exact() {
+    let a = TwoByTwo::BadlyScaled.rows();
+    let (big, small) = (
+        power_of_two(40).expect("normal"),
+        power_of_two(-30).expect("normal"),
+    );
+    // M = 1023 A⁻¹ = [[2^−30, −1], [−1, 2^40]] (rustdoc of `TwoByTwo::BadlyScaled`). Every
+    // product of an entry of A with one of M is ±2^m, and each sum is 2^10 − 1 = 1023 or 0, so
+    // A M is exact in binary64 and must be 1023 I bitwise.
+    let m = [[small, -1.0], [-1.0, big]];
+    for (i, row) in a.iter().enumerate() {
+        for (j, (top, bottom)) in m[0].iter().zip(&m[1]).enumerate() {
+            let product = row[0] * top + row[1] * bottom;
+            assert_eq!(
+                product,
+                if i == j { 1023.0 } else { 0.0 },
+                "(A M)[{i}][{j}]"
+            );
+        }
+    }
+    // ‖A⁻¹‖∞ is the larger absolute row sum of M over 1023: row 1, (1 + 2^40)/1023, against
+    // 2^−30 + 1 for row 0. ‖A‖∞ = 2^40 + 1, row 0.
+    let top = (1_u128 << 40) + 1;
+    assert_eq!(TwoByTwo::BadlyScaled.matrix().norm_inf(), top as f64);
+    let problem = TwoByTwo::BadlyScaled
+        .exact_problem()
+        .expect("badly scaled has an exact problem");
+    let exact = problem.exact.as_ref().expect("x*");
+    let upper = exact.inverse_norm_inf.expect("the inverse is known");
+    assert!(
+        within(upper, &[top], &[1023], 0, 8),
+        "||A^-1|| bound {upper:e} not in [(2^40 + 1)/1023, (1 + 8 eps) (2^40 + 1)/1023]"
+    );
+    let rcond = exact.rcond.expect("RCOND is known");
+    assert!(
+        within(rcond, &[1023], &[top, top], 2, 2),
+        "RCOND {rcond:e} not within 2 eps of 1023 / (2^40 + 1)^2"
+    );
+
+    // The verified run returns x* bitwise, so its forward error check is 0 ≤ bound and would
+    // hold for any bound. Here the same criterion judges a vector that attains the bound:
+    // x̂ = x* + A⁻¹ s with s = (−1, 1), whose error in the second component is
+    // (1 + 2^40)/1023 = ‖A⁻¹‖∞ ‖s‖∞. The criterion must accept x̂ with the generator's bound and
+    // reject it with that bound lowered by 1%. Measured: error 1.0748e9 against the limit
+    // 1.0774e9, a ratio of 0.9976; the rest of the limit is the residual rounding allowance of
+    // the criterion, about 5ε (2^40 + 1) on a residual of 1.
+    let x_hat = [1.0 + (-small - 1.0) / 1023.0, 1.0 + (1.0 + big) / 1023.0];
+    let judge = |bound: f64| {
+        forward_error_bound(
+            &problem.matrix,
+            &x_hat,
+            &problem.rhs,
+            &exact.x,
+            bound,
+            false,
+        )
+    };
+    let check = judge(upper);
+    assert!(
+        check.holds && check.value >= 0.99 * check.limit,
+        "{check:?}"
+    );
+    let lowered = judge(upper * 0.99);
+    assert!(!lowered.holds, "{lowered:?}");
+}
+
 /// The measured outcome and golden C11 digests of a must-solve run.
 struct Golden {
     name: &'static str,
@@ -395,9 +579,11 @@ fn check_must_solve(problem: &Problem, golden: &Golden) -> Assessment {
 /// the Hilbert matrix and its right-hand side are exact integers, the 2 × 2 entries powers of
 /// two, and the Kuhn mesh with k = 4 has exact coordinates. The problem and solution digests and
 /// the iteration counts and forward errors must therefore be bitwise equal on every platform;
-/// they are confirmed under WASI (wasm32-wasip1, debug, Node.js 22). The run digest is checked
-/// natively only, for the reason given in [`check_must_solve`]. A value may change only with a
-/// stated reason, such as a deliberate change of the solver's arithmetic or of a generator.
+/// they are confirmed under WASI (wasm32-wasip1, debug, Node.js 22). The run digest also covers
+/// the residual norms of the convergence record, which `caekit_numerics::norm` forms with
+/// correctly rounded operations only, so it must be bitwise equal there too
+/// ([`check_must_solve`]). A value may change only with a stated reason, such as a deliberate
+/// change of the solver's arithmetic or of a generator.
 const GOLDEN: [Golden; 6] = [
     Golden {
         name: "G8 scaled Hilbert n=6",
@@ -462,7 +648,9 @@ fn hilbert_and_badly_scaled_runs_are_verified() {
         .exact_problem()
         .expect("badly scaled has an exact problem");
     let assessment = check_must_solve(&problem, &GOLDEN[3]);
-    // Measured: two iterations reach x* bitwise.
+    // Measured: two iterations reach x* bitwise. The forward error check of this run is therefore
+    // 0 ≤ bound and holds for any bound; `the_badly_scaled_inverse_and_rcond_are_exact` verifies
+    // the bound itself and shows that the criterion rejects an error it does not cover.
     assert_eq!(assessment.run.x, vec![1.0, 1.0]);
 }
 

@@ -328,6 +328,15 @@ fn check_reproduced(
         "{}: nodal error {error:e} above the bound {bound:e}",
         problem.name
     );
+    // The figures the comments of the callers quote; shown with `-- --nocapture`.
+    eprintln!(
+        "{}: max |b - A u| = {:e} N, max |b| = {:e} N, nodal error {error:e} m after {} \
+         iterations",
+        problem.name,
+        defect.iter().fold(0.0_f64, |m, d| m.max(d.abs())),
+        b.iter().fold(0.0_f64, |m, v| m.max(v.abs())),
+        assessment.run.convergence.iterations
+    );
     assert_eq!(assessment.digest, golden, "{}: C11 digest", problem.name);
 }
 
@@ -415,6 +424,63 @@ fn quadratic_displacement_is_reproduced_at_the_vertices() {
     }
 }
 
+/// The cubic field `u = (x² y, y² z, z² x)` and its body force.
+///
+/// `Δu = (2y, 2z, 2x)` and `∇·u = 2xy + 2yz + 2zx`, so `∇(∇·u) = (2y + 2z, 2x + 2z, 2x + 2y)` and
+/// `f = −(μ Δu + (λ + μ) ∇(∇·u))`, affine in the position.
+fn cubic(p: [f64; 3]) -> [f64; 3] {
+    let [x, y, z] = p;
+    [x * x * y, y * y * z, z * z * x]
+}
+
+fn cubic_force(p: [f64; 3]) -> [f64; 3] {
+    let [x, y, z] = p;
+    let (mu, sum) = (MU_PA, LAMBDA_PA + MU_PA);
+    [
+        -(mu * 2.0 * y + sum * (2.0 * y + 2.0 * z)),
+        -(mu * 2.0 * z + sum * (2.0 * x + 2.0 * z)),
+        -(mu * 2.0 * x + sum * (2.0 * x + 2.0 * y)),
+    ]
+}
+
+#[test]
+fn cubic_displacement_is_reproduced_at_the_vertices() {
+    // The discrete solution equals the cubic field at every vertex, although P1 elements do not
+    // contain it. Around an interior vertex a, write u as its Taylor polynomial at a: the part up
+    // to degree two gives a(e, φₐ) = 0 by the argument of the quadratic test above, and the rest
+    // is the homogeneous cubic c(y) = D³u[y, y, y]/6 with y = p − a, which is odd, c(−y) = −c(y).
+    // The patch of the 24 Kuhn cells around a is symmetric under y → −y, so the interpolation
+    // error of c is odd too and its strain even, while φₐ is even and its strain odd: the
+    // integral a(e_c, φₐ) of their product over the patch is zero. The load is exact because f is
+    // affine (`body_force_load`). Unlike the quadratic case, the right-hand side is not formed
+    // from the polynomial in closed form, so the field enters through `field_problem`.
+    //
+    // Measured (k = 4, 8): the largest defect |b − A u| is 5.6e-16 and 6.7e-16 N against
+    // max |b| = 0.79 and 0.53 N, inside the per-row rounding bounds of `check_reproduced`. The
+    // nodal error of the solve is 7.2e-12 and 3.7e-11 m after 21 and 52 iterations: the stopping
+    // error of the relative residual tolerance 1e-10, not rounding, which the rigorous bound of
+    // `check_reproduced` covers. Reproduce with
+    // `cargo test -p caekit-conformance --test elasticity cubic -- --nocapture`.
+    // Golden C11 digests: see the module documentation.
+    for (k, golden) in [
+        (
+            4,
+            "a147ae84a6bec7400ce9c054ded0e7f1e74c1951c8edcad2e1983bf210a7d5ed",
+        ),
+        (
+            8,
+            "af4b94e5a3e251b0e8b2aa268b9a8552bf21cd316297f08099d01a3608b1bfc1",
+        ),
+    ] {
+        let cube = DirichletCube::new(k, lame()).expect("the test sizes are in range");
+        let problem = cube.field_problem("cubic", cubic, cubic_force);
+        let u = nodal_field(&cube.mesh.vertices_m, cubic);
+        let load =
+            body_force_load(&cube.mesh, cubic_force).expect("the Kuhn cube passes the check");
+        check_reproduced(&cube, &problem, &u, &load, golden);
+    }
+}
+
 /// The quartic field `u = (x² y², y² z², z² x²)` and its body force.
 ///
 /// `Δu = (2x² + 2y², 2y² + 2z², 2z² + 2x²)` and `∇·u = 2xy² + 2yz² + 2zx²`, so
@@ -452,9 +518,9 @@ fn quartic_nodal_error(k: usize) -> (f64, String) {
 
 #[test]
 fn quartic_displacement_converges_at_second_order_in_the_nodes() {
-    // Quadratic fields are reproduced at the vertices (above), and so is the cubic
-    // (x² y, y² z, z² x) at k = 4, 8 and 16 (measured 7.8e-16, 4.7e-15, 1.1e-14 m, the rounding
-    // of the solve), so the first nodal error comes from the quartic terms and is O(h²). The
+    // Quadratic fields are reproduced at the vertices, and so is the cubic (x² y, y² z, z² x),
+    // whose defect is at the rounding level at k = 4 and 8 (both tested above), so the first
+    // nodal error comes from the quartic terms and is O(h²). The
     // load of the quadratic force is integrated through its vertex values, an O(h²) error of the
     // same order. Measured: 4.40e-3 m at k = 4 and 1.10e-3 m at k = 8 (21 and 52
     // iterations), order 2.004.

@@ -196,7 +196,14 @@ pub fn inverse_norm_inf(k: usize) -> f64 {
 ///
 /// Its entries are small integers, so a product with an integer matrix of a few entries per row
 /// is exact in binary64. The pattern has period 11, so it is not an eigenvector of a grid
-/// operator and excites every mode of the Kronecker Laplacians.
+/// operator, but it does not excite every mode of the Kronecker Laplacians. In one dimension it
+/// has no component along some sine modes of `T` exactly when k ≡ 0 (mod 11) with k ≥ 11, where
+/// it is antisymmetric about the centre and misses the ⌈k/2⌉ modes of odd j, or k ≡ 10 (mod 11)
+/// with k ≥ 21; at k = 32, a golden size, 11 of the 32 modes are missing, and CG with the scalar
+/// Jacobi preconditioner of `T` converges there in 32 − 11 = 21 iterations. The golden sizes
+/// 1D k = 8, 2D k = 16 and 3D k = 8 excite every mode. `tests/kronecker.rs`
+/// (`the_integer_field_misses_the_stated_sine_modes`) measures this for 1D k ≤ 100 and those
+/// golden sizes.
 pub fn integer_field(n: usize) -> Vec<f64> {
     (0..n).map(|i| ((7 * i + 3) % 11) as f64 - 5.0).collect()
 }

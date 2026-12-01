@@ -9,6 +9,7 @@
 
 use caekit_conformance::generate::mesh::{CubeSplit, unit_cube, vertex_index};
 use caekit_mesh::TetraMesh;
+use caekit_mesh::tetra::TetraTopology;
 use caekit_types::Error;
 
 /// The JSON path of the mesh in every check below.
@@ -57,6 +58,56 @@ fn interior_face(mesh: &TetraMesh) -> [usize; 3] {
     face
 }
 
+/// The sum of the checked cell volumes in cell order, with a rigorous bound of its distance to 1.
+///
+/// The exact volumes of the cells at the binary64 vertex positions add up to exactly 1 m³: the
+/// mesh tiles a region whose boundary vertices lie on the six faces of the unit cube (their
+/// coordinates 0 and 1 are exact), so by the divergence theorem the sum is `(1/3) ∮ x · n dA`,
+/// the area of the three faces at 1. What remains is rounding:
+///
+/// - One volume, as `TetraMesh::check` forms it: the edges `E` are rounded differences and are
+///   divided by the longest edge L, 2u per entry; each term of the determinant expansion is a
+///   product of three entries, so this moves the determinant by at most `6u P` with `P` the sum of
+///   the absolute values of the six terms. The cross and dot products round each term by at most
+///   5u more, `5u P`. Then `/6` and three products by L round 4u. L itself cancels exactly in
+///   `det(E/L) L³ = det E`, so its own error does not enter. To first order, the relative error
+///   of a volume is `(11 P/|det| + 4) u`. P/|det| is evaluated here per cell, so the bound does
+///   not assume a cell shape; it is 1 where the expansion has no terms of opposite sign.
+/// - The sum: each addition rounds by at most u times the partial sum it forms, so the
+///   recursive sum is off by at most `u Σⱼ |ŝⱼ|` over the computed partial sums.
+///
+/// The second-order terms are smaller than these by a factor of order `n u`, below 1e-13 for the
+/// at most 384 cells here; the factor `1 + 2^−20` covers them.
+fn volume_sum_and_limit(mesh: &TetraMesh, topology: &TetraTopology) -> (f64, f64) {
+    let u = f64::EPSILON / 2.0;
+    let mut sum = 0.0_f64;
+    let mut partial_sums = 0.0_f64;
+    let mut volume_rounding = 0.0_f64;
+    for (tet, cell) in topology.elements.iter().zip(&mesh.cells) {
+        sum += tet.volume;
+        partial_sums += sum.abs();
+        let p = cell.map(|vertex| mesh.vertices_m[vertex]);
+        let e: Vec<[f64; 3]> = (1..4)
+            .map(|i| std::array::from_fn(|axis| p[i][axis] - p[0][axis]))
+            .collect();
+        // The six permutations of the columns with their signs.
+        let terms = [
+            (0, 1, 2, 1.0),
+            (1, 2, 0, 1.0),
+            (2, 0, 1, 1.0),
+            (0, 2, 1, -1.0),
+            (1, 0, 2, -1.0),
+            (2, 1, 0, -1.0),
+        ]
+        .map(|(a, b, c, sign)| sign * e[0][a] * e[1][b] * e[2][c]);
+        let determinant: f64 = terms.iter().sum();
+        let magnitude: f64 = terms.iter().map(|term| term.abs()).sum();
+        volume_rounding += (11.0 * magnitude / determinant.abs() + 4.0) * u * tet.volume;
+    }
+    let limit = (u * partial_sums + volume_rounding) * (1.0 + 2.0_f64.powi(-20));
+    (sum, limit)
+}
+
 #[test]
 fn structured_blocks_pass_the_mesh_check() {
     for split in [CubeSplit::Kuhn, CubeSplit::FiveAlternating] {
@@ -70,9 +121,18 @@ fn structured_blocks_pass_the_mesh_check() {
             // Each face of the unit cube is split into 2k² triangles; the volumes add up to 1.
             let triangles: usize = topology.boundaries.values().map(Vec::len).sum();
             assert_eq!(triangles, 6 * 2 * k * k, "{split:?} k={k}");
-            let volume: f64 = topology.elements.iter().map(|tet| tet.volume).sum();
-            // The volumes are products of quotients of lattice coordinates, each rounded;
-            // 64 ε relative covers their sum over at most 320 cells with a wide margin.
+            let (volume, limit) = volume_sum_and_limit(&mesh, &topology);
+            assert!(
+                (volume - 1.0).abs() <= limit,
+                "{split:?} k={k}: volume {volume}, error {:e} above the derived {limit:e}",
+                volume - 1.0
+            );
+            // Measured, as (volume − 1)/ε for k = 1..=4: Kuhn 1, 3, 6, −26 (384 cells at k = 4),
+            // five tetrahedra −0.5, 1, 4, −13 (320 cells at k = 4), against derived limits of
+            // 9.3, 19.8, 48.3, 103.8 and 9.2, 17.9, 41.7, 87.9. The a-priori bound of a recursive
+            // sum grows with the cell count, the rounding does not. This gate at 64 ε is not
+            // derived: it guards the measured figures, so a change of the mesh check that
+            // doubles the error at k = 4 fails here.
             assert!(
                 (volume - 1.0).abs() <= 64.0 * f64::EPSILON,
                 "{split:?} k={k}: volume {volume}"

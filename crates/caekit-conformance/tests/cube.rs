@@ -296,9 +296,27 @@ fn the_kuhn_matrix_has_the_sine_spectrum() {
 
 #[test]
 fn the_kuhn_condition_number_is_cot_squared() {
-    // lambda_max / lambda_min = (2 + 2 cos(pi/k)) / (2 - 2 cos(pi/k)) = cot^2(pi / 2k), compared
-    // with the cotangent evaluated independently; the tolerance is that of `sin` and `tan`
-    // (EIGENVALUE_SLACK).
+    // The modes [1; 3] and [k − 1; 3] are eigenpairs of A at every CI size, up to the residual
+    // limit, so the ratio of their eigenvalues below belongs to A and not only to the closed
+    // form. They are A's extreme eigenvalues: the stencil test puts ‖A − S‖∞ below 3e-15, and by
+    // Weyl's inequality every eigenvalue of A lies within that of the sine spectrum of S, whose
+    // extremes these two modes are.
+    for k in ci_sizes(CubeFamily::Kuhn) {
+        let laplacian = laplacian(CubeFamily::Kuhn, k);
+        let limit = eigen_residual_limit(laplacian);
+        for j in [[1; 3], [k - 1; 3]] {
+            let (residual, lambda) = relative_eigen_residual(&laplacian.matrix, k, j);
+            assert!(
+                residual <= limit,
+                "k={k}, j={j:?}: ||Av - lambda v|| / ||v|| = {residual:e} > {limit:e} \
+                 (lambda = {lambda:e})"
+            );
+        }
+    }
+    // The closed form itself: lambda_max / lambda_min = (2 + 2 cos(pi/k)) / (2 - 2 cos(pi/k)) =
+    // cot^2(pi / 2k), compared with the cotangent evaluated independently; the tolerance is that
+    // of `sin` and `tan` (EIGENVALUE_SLACK). This loop checks the trigonometric identity only;
+    // the loop above ties it to A at the CI sizes, and the local tier at k = 13..=15.
     for k in 2..=CI_DIVISIONS {
         let ratio = mode_eigenvalue(k, [k - 1; 3]) / mode_eigenvalue(k, [1; 3]);
         let cot_squared = 1.0 / (PI / (2.0 * k as f64)).tan().powi(2);
@@ -322,6 +340,51 @@ fn the_kuhn_condition_number_is_cot_squared() {
         assert!(
             bound <= lambda && lambda - bound <= 1.0e-11 * lambda,
             "k={k}: bound {bound:e} against lambda_min {lambda:e}"
+        );
+    }
+}
+
+/// A rigorous lower bound of the Rayleigh quotient `vᵀ A v / vᵀ v` of the computed vector v.
+///
+/// `vᵀ A v` is summed as the dot product of v with the computed `A v`. The product is off by at
+/// most the bounds `rᵢ` of `SparseMatrix::residual_rounding_bounds` per row, which moves the dot
+/// product by `Σ |vᵢ| rᵢ`, and the dot product of n terms rounds by at most
+/// `γₙ Σ |vᵢ| |(A v)ᵢ|`, which `(n + 1) ε Σ |vᵢ| (|A| |v|)ᵢ` covers. `vᵀ v` is a sum of n positive
+/// terms, so it is at most its computed value times `1 + n ε`. The final subtraction, product
+/// and quotient round by at most 3u, which the factor `1 − 4ε` covers.
+fn rayleigh_quotient_lower(a: &SparseMatrix, v: &[f64]) -> f64 {
+    let n = v.len() as f64;
+    let av = a.multiply(v);
+    let rounding = a.residual_rounding_bounds(v, &vec![0.0; v.len()]);
+    let magnitude = a.abs_multiply(&v.iter().map(|x| x.abs()).collect::<Vec<_>>());
+    let quadratic: f64 = v.iter().zip(&av).map(|(v, av)| v * av).sum();
+    let error: f64 = v
+        .iter()
+        .zip(rounding.iter().zip(&magnitude))
+        .map(|(v, (r, m))| v.abs() * (r + (n + 1.0) * f64::EPSILON * m))
+        .sum();
+    let squares: f64 = v.iter().map(|x| x * x).sum();
+    (quadratic - error) / (squares * (1.0 + n * f64::EPSILON)) * (1.0 - 4.0 * f64::EPSILON)
+}
+
+// The five-tet bound π²h³/5 of `CubeFamily::stencil_lambda_min_lower_bound` has no closed form
+// to compare with, so it is checked against an upper bound of λ_min(A): the Rayleigh quotient of
+// any nonzero v is at least λ_min(A), whatever the precision of the `sin` that forms v. The
+// slowest sine mode gives the sharpest cheap one. Measured: the quotient is 13.5, 14.6 and 14.9
+// times the bound at k = 4, 8 and 16 (0.418, 0.0564 and 0.00718 against π²h³/5 less the
+// deviation), so a bound overstated by more than about 13.5 times fails here; a smaller
+// overstatement would need a sharper estimate of λ_min.
+#[test]
+fn the_five_tet_lambda_min_bound_lies_below_a_rayleigh_quotient() {
+    for k in [4, 8, CI_DIVISIONS] {
+        let laplacian = laplacian(CubeFamily::FiveAlternating, k);
+        let bound = laplacian
+            .lambda_min_lower_bound()
+            .expect("the five-tet matrix is symmetric positive definite");
+        let quotient = rayleigh_quotient_lower(&laplacian.matrix, &sine_mode(k, [1; 3]));
+        assert!(
+            bound <= quotient,
+            "k={k}: lower bound {bound:e} above the Rayleigh quotient {quotient:e}"
         );
     }
 }
@@ -647,6 +710,17 @@ fn local_pattern_sizes_up_to_sixteen() {
                 laplacian.name(),
                 deviation / f64::EPSILON
             );
+            if family == CubeFamily::Kuhn {
+                // The extreme eigenpairs of `the_kuhn_condition_number_is_cot_squared`.
+                let limit = eigen_residual_limit(&laplacian);
+                for j in [[1; 3], [k - 1; 3]] {
+                    let (residual, _) = relative_eigen_residual(&laplacian.matrix, k, j);
+                    assert!(
+                        residual <= limit,
+                        "k={k}, j={j:?}: {residual:e} > {limit:e}"
+                    );
+                }
+            }
         }
     }
 }

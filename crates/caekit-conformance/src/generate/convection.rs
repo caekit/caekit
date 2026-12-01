@@ -105,9 +105,18 @@ pub fn convection_diffusion_1d(
 ///
 /// Returns `None` when `q ≤ 0`, `p = 0` (r = 0, Pe = −1), `p + q = 0` (r = −1, Pe infinite),
 /// `cells = 0`, or ε is not positive and finite. `p = q` gives w = 0 (r = 1, pure diffusion).
-/// The value is formed with three products and one quotient, each rounded once.
+///
+/// It also returns `None` when `|p| + q` or `cells` exceeds `2^53`. Below that bound the integers
+/// `N`, `p − q` and `p + q` convert to binary64 exactly, so the value is formed with three
+/// products and one quotient, each rounded once, and the first product `2 ε` is exact. The sums
+/// are formed in `i128`, so no input overflows.
 pub fn velocity_for_ratio(cells: usize, diffusivity: f64, p: i64, q: i64) -> Option<f64> {
+    const EXACT_INTEGER_LIMIT: i128 = 1 << 53;
+    let (p, q) = (i128::from(p), i128::from(q));
     if q <= 0 || p == 0 || p + q == 0 || cells == 0 {
+        return None;
+    }
+    if p.abs() + q > EXACT_INTEGER_LIMIT || !u64::try_from(cells).is_ok_and(|n| n <= 1 << 53) {
         return None;
     }
     if !(diffusivity.is_finite() && diffusivity > 0.0) {

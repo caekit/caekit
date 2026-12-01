@@ -9,8 +9,9 @@ use caekit_conformance::criteria::{
 };
 use caekit_conformance::digest::RunDigest;
 use caekit_conformance::generate::kronecker::{
-    Dimension, EIGENVALUE_ERROR, eigenvalues, inverse_norm_inf, laplacian, manufactured,
-    scaled_inverse_entry, shifted, structural_entries, tridiagonal_eigenvalue, unknowns,
+    Dimension, EIGENVALUE_ERROR, eigenvalues, integer_field, inverse_norm_inf, laplacian,
+    manufactured, scaled_inverse_entry, shifted, structural_entries, tridiagonal_eigenvalue,
+    unknowns,
 };
 use caekit_conformance::harness::{Assessment, JacobiPcg, Problem, Verdict, assess};
 use caekit_conformance::matrix::SparseMatrix;
@@ -342,6 +343,118 @@ fn shifted_inertia_matches_the_sturm_count() {
     assert!(shifted(8, 8).is_none());
 }
 
+/// The solution of `a y = rhs` for a tridiagonal `a` by Gaussian elimination without pivoting.
+/// Its accuracy is not assumed: the caller checks the residual.
+fn tridiagonal_solve(a: &SparseMatrix, rhs: &[f64]) -> Vec<f64> {
+    let n = a.size();
+    let mut pivots = Vec::with_capacity(n);
+    let mut y = Vec::with_capacity(n);
+    for i in 0..n {
+        let (mut pivot, mut value) = (a.get(i, i), rhs[i]);
+        if i > 0 {
+            let multiplier = a.get(i, i - 1) / pivots[i - 1];
+            pivot -= multiplier * a.get(i - 1, i);
+            value -= multiplier * y[i - 1];
+        }
+        pivots.push(pivot);
+        y.push(value);
+    }
+    let mut x = vec![0.0; n];
+    for i in (0..n).rev() {
+        let coupled = if i + 1 < n {
+            a.get(i, i + 1) * x[i + 1]
+        } else {
+            0.0
+        };
+        x[i] = (y[i] - coupled) / pivots[i];
+    }
+    x
+}
+
+// `Shifted::inverse_norm_bound` turns the manufactured solution into a forward error check, so it
+// must bound ‖(T − σI)⁻¹‖∞ from above. Y, solved column by column, has the residual R = A Y − I,
+// so Y = A⁻¹ (I + R) and ‖A⁻¹‖∞ ≥ ‖Y‖∞ / (1 + ‖R‖∞), a rigorous lower bound once ‖R‖∞ includes
+// the rounding of each residual (`residual_rounding_bounds`) and the sums of the row norms their
+// own rounding (k ε relative). Measured: the bound exceeds this lower bound by a factor between
+// 1.94 (k = 8) and 3.16 (k = 32) over the cases of SHIFTED (‖R‖∞ ≤ 2.4e-13), so an
+// understatement by more than about two times fails here.
+#[test]
+fn the_shifted_inverse_norm_bound_lies_above_the_inverse() {
+    for (k, below, _) in SHIFTED {
+        let case = shifted(k, below).expect("1 <= below < k");
+        let a = &case.problem.matrix;
+        let mut inverse_rows = vec![0.0_f64; k];
+        let mut residual_rows = vec![0.0_f64; k];
+        for j in 0..k {
+            let mut unit = vec![0.0; k];
+            unit[j] = 1.0;
+            let column = tridiagonal_solve(a, &unit);
+            let residual = a.residual(&column, &unit);
+            let rounding = a.residual_rounding_bounds(&column, &unit);
+            for i in 0..k {
+                inverse_rows[i] += column[i].abs();
+                residual_rows[i] += residual[i].abs() + rounding[i];
+            }
+        }
+        let sums = 1.0 + k as f64 * f64::EPSILON;
+        let y_norm = inverse_rows.iter().copied().fold(0.0, f64::max) / sums;
+        let r_norm = residual_rows.iter().copied().fold(0.0, f64::max) * sums;
+        let lower = y_norm / (1.0 + r_norm) / sums;
+        let bound = case.inverse_norm_bound();
+        assert!(
+            bound >= lower,
+            "k={k} below={below}: bound {bound:e} below ||A^-1||_inf >= {lower:e}"
+        );
+        assert_eq!(
+            case.problem.exact.as_ref().and_then(|e| e.inverse_norm_inf),
+            Some(bound),
+            "the problem carries the bound"
+        );
+    }
+}
+
+// C5 for a direct solver uses the RCOND of the 1D problem, `1 / (‖T‖∞ ‖T⁻¹‖∞)`, which the
+// rustdoc of `manufactured` says is a quotient of exact values rounded once. ‖T‖∞ is 2, 3 and 4
+// for k = 1, 2 and k ≥ 3 (one row of 2 − 1 − 1 inside, fewer at the ends), and
+// ‖T⁻¹‖∞ = ⌊(k+1)/2⌋ ⌈(k+1)/2⌉ / 2 is verified above by the explicit inverse for k ≤ 24. With
+// RCOND = m 2^e, `|RCOND − 2/D| ≤ u · 2/D` for D = ‖T‖∞ ⌊(k+1)/2⌋ ⌈(k+1)/2⌉ is
+// `|m D − 2^(1−e)| ≤ 2^(−52−e)`, decided here in integers.
+#[test]
+fn the_one_dimensional_rcond_is_the_exact_quotient_rounded_once() {
+    for k in 1..=24_usize {
+        let problem = manufactured(Dimension::One, k).expect("small k");
+        let exact = problem.exact.as_ref().expect("x*");
+        assert_eq!(exact.inverse_norm_inf, Some(inverse_norm_inf(k)), "k={k}");
+        let norm: i128 = match k {
+            1 => 2,
+            2 => 3,
+            _ => 4,
+        };
+        assert_eq!(problem.matrix.norm_inf(), norm as f64, "k={k}: ||T||_inf");
+        let half = (k as i128 + 1) / 2;
+        let denominator = norm * half * (k as i128 + 1 - half);
+        let rcond = exact.rcond.expect("1D gives RCOND");
+        let bits = rcond.to_bits();
+        let exponent = ((bits >> 52) & 0x7ff) as i32 - 1075;
+        let mantissa = i128::from((bits & ((1 << 52) - 1)) | (1 << 52));
+        // RCOND ≤ 1, so e ≤ −52 and every power below is a nonnegative integer.
+        assert!(
+            rcond > 0.0 && rcond <= 1.0 && exponent <= -52,
+            "k={k}: {rcond}"
+        );
+        let target = 1_i128 << (1 - exponent);
+        let allowance = 1_i128 << (-52 - exponent);
+        assert!(
+            (mantissa * denominator - target).abs() <= allowance,
+            "k={k}: RCOND {rcond:e} is not 2/{denominator} rounded once"
+        );
+    }
+    for dimension in [Dimension::Two, Dimension::Three] {
+        let problem = manufactured(dimension, 4).expect("small k");
+        assert_eq!(problem.exact.as_ref().and_then(|e| e.rcond), None);
+    }
+}
+
 // Section 3: CG on the shifted indefinite matrix. It refuses honestly with a numerical breakdown
 // at the measured iteration, with a finite threshold, and the refusal is deterministic.
 #[test]
@@ -520,6 +633,107 @@ fn run_digests_match_the_golden_values() {
             "{}: golden C11 run digest",
             problem.name
         );
+    }
+}
+
+/// The sine coefficients of [`integer_field`] on the `d`-dimensional grid of size k, one per mode
+/// `(j_1, …, j_d)`, and for each the largest rounding error a coefficient that is exactly zero
+/// can show: `c_j = Σᵢ x*ᵢ Π_axis sin(i_axis j_axis π / (k+1))`, one-based i and j, unknowns
+/// ordered with the last axis fastest as in [`laplacian`].
+///
+/// Each factor `sin(θ)` is off by at most [`TRIG_ERROR`] plus the rounding of its argument,
+/// which is formed with three roundings of a value below `π k`, so below `2 π k ε` absolute; a
+/// product of d factors of magnitude at most 1 adds `d ε`, and the sum over n terms `n ε`, each
+/// times `Σ |x*ᵢ|`.
+fn sine_coefficients(dimension: Dimension, k: usize) -> (Vec<f64>, f64) {
+    let d = dimension.axes();
+    let n = k.pow(d);
+    let x = integer_field(n);
+    let table: Vec<Vec<f64>> = (1..=k)
+        .map(|i| {
+            (1..=k)
+                .map(|j| ((i * j) as f64 * std::f64::consts::PI / (k + 1) as f64).sin())
+                .collect()
+        })
+        .collect();
+    let digit = |index: usize, axis: u32| index / k.pow(d - 1 - axis) % k;
+    let coefficients = (0..n)
+        .map(|mode| {
+            (0..n)
+                .map(|node| {
+                    (0..d)
+                        .map(|axis| table[digit(node, axis)][digit(mode, axis)])
+                        .product::<f64>()
+                        * x[node]
+                })
+                .sum::<f64>()
+        })
+        .collect();
+    let per_factor = TRIG_ERROR + 2.0 * std::f64::consts::PI * k as f64 * f64::EPSILON;
+    let magnitude: f64 = x.iter().map(|value| value.abs()).sum();
+    let zero_limit =
+        (f64::from(d) * (per_factor + f64::EPSILON) + n as f64 * f64::EPSILON) * magnitude;
+    (coefficients, zero_limit)
+}
+
+/// The number of sine modes along which [`integer_field`] has no component.
+///
+/// A coefficient counts as zero when it is within the rounding limit of [`sine_coefficients`];
+/// the function also requires every other coefficient to exceed that limit by a factor of 10⁶,
+/// so that the count does not depend on where the line is drawn. Measured for 1D k ≤ 100, 2D
+/// k = 16 and 3D k = 8: the nonzero coefficients exceed the limit by at least 5.6e7 (3D k = 8),
+/// and the coefficients counted as zero stay below 0.021 times it.
+fn missing_sine_modes(dimension: Dimension, k: usize) -> usize {
+    let (coefficients, zero_limit) = sine_coefficients(dimension, k);
+    let missing = coefficients
+        .iter()
+        .filter(|c| c.abs() <= zero_limit)
+        .count();
+    let smallest_nonzero = coefficients
+        .iter()
+        .map(|c| c.abs())
+        .filter(|&c| c > zero_limit)
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        smallest_nonzero > 1.0e6 * zero_limit,
+        "{}D k={k}: coefficient {smallest_nonzero:e} too close to the zero limit {zero_limit:e}",
+        dimension.axes()
+    );
+    missing
+}
+
+// The rustdoc of `integer_field` states which modes the manufactured solution leaves out. In one
+// dimension x* is antisymmetric about the centre of the grid when 11 divides k (x*ᵢ = −x*ₖ₋₁₋ᵢ),
+// so it misses every mode symmetric about the centre, j odd; for k ≡ 10 (mod 11) a scan finds
+// another missing set. T has k distinct eigenvalues and its Jacobi preconditioner is the scalar
+// I/2, so in exact arithmetic CG from x = 0 needs one iteration per mode that b = T x* holds:
+// the golden counts 8 at k = 8 and 21 = 32 − 11 at k = 32 are exactly that.
+#[test]
+fn the_integer_field_misses_the_stated_sine_modes() {
+    for k in 1..=100 {
+        let missing = missing_sine_modes(Dimension::One, k);
+        let stated = (k >= 11 && k % 11 == 0) || (k >= 21 && k % 11 == 10);
+        assert_eq!(missing > 0, stated, "1D k={k}: {missing} modes missing");
+        if k % 11 == 0 && k > 0 {
+            // Antisymmetry removes the ⌈k/2⌉ modes of odd j, and no other mode is missing.
+            assert_eq!(missing, k.div_ceil(2), "1D k={k}");
+        }
+    }
+    assert_eq!(missing_sine_modes(Dimension::One, 21), 5);
+    assert_eq!(missing_sine_modes(Dimension::One, 32), 11);
+    // The golden must-solve sizes: 1D k = 8, 2D k = 16 and 3D k = 8 excite every mode.
+    for golden in &GOLDEN {
+        let missing = missing_sine_modes(golden.dimension, golden.k);
+        if golden.dimension == Dimension::One {
+            assert_eq!(
+                golden.iterations,
+                golden.k - missing,
+                "1D k={}: CG iterations against the excited modes",
+                golden.k
+            );
+        } else {
+            assert_eq!(missing, 0, "{}D k={}", golden.dimension.axes(), golden.k);
+        }
     }
 }
 
