@@ -1,7 +1,7 @@
 # caekit-wasm
 
-WebAssembly build of [CAEKit](https://github.com/caekit/caekit), a Rust project for
-open-source multiphysics engineering simulation, for Node.js and browsers. A model is a
+WebAssembly build of [CAEKit](https://github.com/caekit/caekit), an open-source,
+embeddable engineering simulation library, for Node.js and browsers. A model is a
 versioned JSON document. `solve` validates it, runs the reference double-precision solver
 and returns the run report, with convergence evidence and conservation balances, as a
 plain object.
@@ -64,6 +64,8 @@ of the report are included.
 ## Documentation
 
 - [WebAssembly reference](https://github.com/caekit/caekit/blob/master/docs/wasm.md)
+- [Capabilities: problems solved, limits and evidence](https://github.com/caekit/caekit/blob/master/docs/CAPABILITIES.md)
+- [Worked examples](https://github.com/caekit/caekit/blob/master/docs/examples.md)
 - [Model and result format](https://github.com/caekit/caekit/blob/master/docs/model.md)
 - [Physics cases and their analytical references](https://github.com/caekit/caekit/tree/master/docs/physics)
 - [Changelog](https://github.com/caekit/caekit/blob/master/CHANGELOG.md)

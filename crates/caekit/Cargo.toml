@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Multiphysics engineering simulation"
+description = "Embeddable engineering simulation library: verified solvers for versioned JSON models with reproducible run reports"
 readme = "README.md"
 # The tests read the reference models in /examples, which are outside the package.
 exclude = ["/tests"]

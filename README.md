@@ -1,14 +1,64 @@
 # CAEKit
 
-Open-source multiphysics engineering simulation in Rust. A model is a versioned JSON
-document. CAEKit validates it, solves it with checked reference solvers and writes a
-reproducible report with convergence evidence, conservation balances and the requested
-quantities with their units. The same solver runs natively, from Python and in WebAssembly.
+CAEKit is an open-source engineering simulation library that you can use on its own or
+build into your own software. You describe a physical problem (geometry, mesh, materials,
+loads and the results you want) as a versioned JSON document. CAEKit validates it, solves
+it with verified solvers and returns a report with the results in SI units and the
+evidence that they can be trusted: convergence of every numerical stage, conservation
+balances and a reproducible identity of the model. The same solver runs in Rust, on the
+command line, in Python and, through WebAssembly, in Node.js and in browsers.
 
 <!-- unreleased-note -->
 > **Status: pre-release.** Version 0.1.0 is not published yet. Until it is, the packages
 > below are not on their registries; build from a checkout as shown under
 > [Reproduce CI locally](#reproduce-ci-locally).
+
+## Who it is for
+
+- **Engineers and analysts** who want a quick, checked computation with stated assumptions,
+  or an independent solver to cross-check another tool.
+- **Researchers** who need numerical results that anyone can reproduce from the model.
+- **Software developers** who need engineering computation inside an application, a web
+  page, a service or a data pipeline.
+- **Students and educators** who want to read the equations and the analytical checks
+  behind a result, and run them in a browser.
+- **AI-assisted workflows**, where an agent writes a model, reads a validation error that
+  names the field to fix, and gets results that carry their own convergence evidence.
+
+[Vision](docs/VISION.md) describes the mission, the users and what CAEKit will not do.
+
+## What CAEKit solves today
+
+| Engineering problem | `physics.kind` | Reference result of the saved model |
+| --- | --- | --- |
+| Extension, stress and reaction of a bar under axial end loads | [`axial_bar`](docs/physics/axial-bar.md) | 0.05 mm extension under 1 kN |
+| Pressure loss and flow of laminar flow between parallel plates | [`laminar_channel`](docs/physics/laminar-channel.md) | 2.4 Pa pressure loss at a Reynolds number of 200 |
+| Coolant heated through a conductive wall, on independent meshes | [`cooling_channel`](docs/physics/cooling-channel.md) | Outlet temperature and heat duty of the continuous thermal circuit |
+| Deformation, stress and reactions of a linear elastic 3D solid | [`elastic_solid`](docs/physics/elastic-solid.md) | 0.1 mm extension, −2 MN reaction and 100 J strain energy |
+| Temperature and heat flow in a 3D solid | [`heat_conduction`](docs/physics/heat-conduction.md) | 350 K at the centre, 20,000 W/m² along +x, ±200 W at the ends |
+| Heat flow through several materials in ideal contact | [`multimaterial_heat_conduction`](docs/physics/multimaterial-heat-conduction.md) | 310 K at the interface, 10 W from the hot to the cold layer |
+| Thermal stress in a restrained part | [`thermoelastic_solid`](docs/physics/thermoelastic-solid.md) | −120 MPa axial stress and opposing 12 kN reactions |
+
+Each physics page states the assumptions, the equations, the discretization and the
+analytical reference that the tests compare against. [Capabilities](docs/CAPABILITIES.md)
+lists, for each problem, the required inputs, the outputs, the supported and unsupported
+conditions and the verification evidence, and what is planned. Everything here is steady
+or static and linear; see [Scope and limits](#scope-and-limits).
+
+## Why use CAEKit instead of writing a solver
+
+- **Verified.** Every capability meets an analytical reference derived independently of
+  the solver, and a refinement study shows the expected order where the discretization
+  has an error. CI checks them on Linux, macOS, Windows and WASI.
+- **Evidence with every result.** Each numerical stage reports the residual recomputed
+  from the solved system next to its threshold, and every solve reports signed
+  conservation balances. A run that does not converge returns its traces and no fields.
+- **Reproducible.** A report names the SHA-256 digest of the typed model. Native and
+  WebAssembly builds agree to a relative 1e-10 on every reference model.
+- **Strict input.** Unknown fields and kinds are errors, and every error names the JSON
+  path of the field. A model document keeps its meaning across releases.
+- **Embeddable.** The library crates are pure Rust without I/O, threads or clocks, under
+  MIT or Apache-2.0, and need no commercial software, licence server or network.
 
 ## Install
 
@@ -68,25 +118,26 @@ console.assert(report.stop_reason === "converged");
 console.log(report.quantities.end_displacement.values.tip, "m");
 ```
 
-## Physics
+## Use it in your application
 
-| `physics.kind` | Solves | Reference result of the saved model |
-| --- | --- | --- |
-| [`axial_bar`](docs/physics/axial-bar.md) | Static small-strain axial deformation of a uniform bar | 0.05 mm extension under 1 kN |
-| [`laminar_channel`](docs/physics/laminar-channel.md) | Steady, fully developed laminar flow between parallel plates | 2.4 Pa pressure loss at a Reynolds number of 200 |
-| [`cooling_channel`](docs/physics/cooling-channel.md) | Laminar coolant heated through a conductive wall on independent meshes | Outlet temperature and heat duty of the continuous thermal circuit |
-| [`elastic_solid`](docs/physics/elastic-solid.md) | Three-dimensional isotropic linear elasticity on tetrahedra | 0.1 mm extension, −2 MN reaction and 100 J strain energy |
-| [`heat_conduction`](docs/physics/heat-conduction.md) | Steady isotropic heat conduction in a tetrahedral solid | 350 K at the centre, 20,000 W/m² along +x, ±200 W at the ends |
-| [`multimaterial_heat_conduction`](docs/physics/multimaterial-heat-conduction.md) | Steady conduction through volume regions in ideal contact | 310 K at the interface, 10 W from the hot to the cold layer |
-| [`thermoelastic_solid`](docs/physics/thermoelastic-solid.md) | Heat conduction followed by thermal-expansion elasticity | −120 MPa axial stress and opposing 12 kN reactions |
+An integration builds or loads a model document, lets `check` or `solve` reject invalid
+input with the path of the field, reads `stop_reason`, checks the residuals and balances,
+and then reads quantities with their units. The [worked examples](docs/examples.md) do
+this for real engineering questions, each checked against a closed-form value:
 
-Each page states the assumptions, the equations, the discretization and the analytical
-reference that the tests compare against.
+| Example | Surface |
+| --- | --- |
+| [Size a tie rod for an extension limit](docs/examples.md#size-a-tie-rod-for-an-extension-limit) | Rust, behind a typed function of an application |
+| [Heat loss through a wall with surface convection](docs/examples.md#heat-loss-through-a-wall-with-surface-convection) | Python parameter study |
+| [A pressure-loss service for a narrow channel](docs/examples.md#a-pressure-loss-service-for-a-narrow-channel) | JavaScript handler for Node.js or a browser |
+| [Batch runs from the command line](docs/examples.md#batch-runs-from-the-command-line) | Shell script with exit codes |
 
 ## Scope and limits
 
 - The solvers are steady or static, use linear constitutive laws and run on the reference
   path: IEEE 754 binary64 on one CPU thread.
+- Meshes are supplied in the model document. There is no mesh import, meshing or geometry
+  kernel yet.
 - The reference cases are verified against analytical solutions. That shows the equations
   are solved correctly; it does not validate a model of your geometry.
 - A converged run measures iterative error only. Engineering error also depends on the
@@ -94,11 +145,15 @@ reference that the tests compare against.
   result independently before you rely on it.
 - Version 1 of the model document is stable in meaning. The Rust API follows the workspace
   version, and before 1.0 a minor version may change it. [Changelog](CHANGELOG.md)
+- What comes next, in order, is in the [roadmap](docs/ROADMAP.md).
 
 ## Documentation
 
 | Page | Content |
 | --- | --- |
+| [docs/VISION.md](docs/VISION.md) | Mission, users, philosophy, scope and non-goals |
+| [docs/CAPABILITIES.md](docs/CAPABILITIES.md) | Engineering problems solved today, their limits and evidence, and what is planned |
+| [docs/examples.md](docs/examples.md) | Worked examples in Rust, Python, JavaScript and the shell |
 | [docs/model.md](docs/model.md) | Model and result documents, outputs, numerical stages, exit codes |
 | `docs/physics/` | One page per physics kind, linked in the table above |
 | [docs/python.md](docs/python.md) | The Python package |
@@ -108,7 +163,8 @@ reference that the tests compare against.
 | [docs/RELEASING.md](docs/RELEASING.md) | Publishing channels and the release procedure |
 | [docs/benchmarks.md](docs/benchmarks.md) | The benchmark harness, its method and the recorded results |
 | [docs/conformance.md](docs/conformance.md) | Proposed conformance suite of the core layer, awaiting decisions |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Draft roadmap: phases, comparison with a commercial suite, open decisions |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Draft roadmap: priorities, acceptance criteria, open decisions, technical reference |
+| [llms.txt](llms.txt) | A compact index of this documentation for AI tools |
 | [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md) | Rules for human and automated contributors |
 | [SECURITY.md](SECURITY.md) | How to report a vulnerability |
 

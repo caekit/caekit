@@ -1,7 +1,7 @@
 # caekit
 
-Python bindings for [CAEKit](https://github.com/caekit/caekit), a Rust project for
-open-source multiphysics engineering simulation. A model is a versioned JSON document.
+Python bindings for [CAEKit](https://github.com/caekit/caekit), an open-source,
+embeddable engineering simulation library. A model is a versioned JSON document.
 `caekit.solve` validates it, runs the reference double-precision CPU solver and returns the
 run report, with convergence evidence and conservation balances, as plain dicts and lists.
 
@@ -66,6 +66,8 @@ read `report["stop_reason"]`.
 ## Documentation
 
 - [Python reference](https://github.com/caekit/caekit/blob/master/docs/python.md)
+- [Capabilities: problems solved, limits and evidence](https://github.com/caekit/caekit/blob/master/docs/CAPABILITIES.md)
+- [Worked examples](https://github.com/caekit/caekit/blob/master/docs/examples.md)
 - [Model and result format](https://github.com/caekit/caekit/blob/master/docs/model.md)
 - [Physics cases and their analytical references](https://github.com/caekit/caekit/tree/master/docs/physics)
 - [Changelog](https://github.com/caekit/caekit/blob/master/CHANGELOG.md)

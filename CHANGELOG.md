@@ -32,5 +32,23 @@ version 1 of the model document keeps its meaning across all of them.
   wall time of parsing, solving and writing the report, the iterations of each stage, the
   peak resident memory of the process on Linux and the environment, and it rejects a run whose report differs between
   repetitions. The method and the first results are in `docs/benchmarks.md`.
+- Documentation for evaluating and adopting CAEKit: `docs/VISION.md` (mission, users,
+  scope and non-goals), `docs/CAPABILITIES.md` (the engineering problems solved today with
+  their inputs, outputs, supported and unsupported conditions and verification evidence,
+  and what is planned), `docs/examples.md` (worked examples in Rust, Python, JavaScript
+  and the shell, each checked against a closed-form value and executed by the tests) and
+  `llms.txt`, an index of the documentation for AI tools.
+- `scripts/check-docs.mjs` fails when a physics kind lacks a status row in
+  `docs/CAPABILITIES.md` or an entry in `llms.txt`, when `docs/CAPABILITIES.md` lists a
+  kind that does not exist, or when a link in `llms.txt` names a missing file.
+
+### Changed
+
+- The README and the package descriptions present CAEKit as a general-purpose, embeddable
+  engineering simulation library, organised by the engineering problems it solves.
+- `docs/ROADMAP.md` is ordered by eight priorities, from maturing the existing capabilities
+  to optional graphical interfaces, with acceptance criteria for every new capability. The
+  comparison with a commercial suite moved to a technical reference section. No decision,
+  prerequisite or open decision was dropped.
 
 [Unreleased]: https://github.com/caekit/caekit/commits/master

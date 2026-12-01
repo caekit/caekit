@@ -1,9 +1,9 @@
 # caekit
 
-Multiphysics engineering simulation in Rust. A model is a versioned JSON document.
-`caekit` validates it, solves it with checked reference solvers on the double-precision CPU
-path and returns a run report that carries convergence evidence, conservation balances and
-the requested quantities with their units. The same solver is available as the
+An embeddable, open-source engineering simulation library in Rust. A model is a versioned
+JSON document. `caekit` validates it, solves it with checked reference solvers on the
+double-precision CPU path and returns a run report that carries convergence evidence,
+conservation balances and the requested quantities with their units. The same solver is available as the
 [`caekit` command-line tool](https://crates.io/crates/caekit-cli), from
 [Python](https://pypi.org/project/caekit/) and as
 [WebAssembly](https://www.npmjs.com/package/caekit-wasm).
@@ -87,6 +87,8 @@ material properties, so verify a result independently before you rely on it.
 
 ## Documentation
 
+- [Capabilities: problems solved, limits and evidence](https://github.com/caekit/caekit/blob/master/docs/CAPABILITIES.md)
+- [Worked examples in Rust, Python, JavaScript and the shell](https://github.com/caekit/caekit/blob/master/docs/examples.md)
 - [Model and result format](https://github.com/caekit/caekit/blob/master/docs/model.md)
 - [Architecture](https://github.com/caekit/caekit/blob/master/docs/ARCHITECTURE.md)
 - [Source and data provenance](https://github.com/caekit/caekit/blob/master/docs/provenance.md)

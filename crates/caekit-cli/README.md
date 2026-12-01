@@ -1,8 +1,8 @@
 # caekit-cli
 
-The `caekit` command-line tool of [CAEKit](https://github.com/caekit/caekit), a Rust project
-for open-source multiphysics engineering simulation. It validates and solves versioned JSON
-models and writes the result as JSON.
+The `caekit` command-line tool of [CAEKit](https://github.com/caekit/caekit), an open-source,
+embeddable engineering simulation library. It validates and solves versioned JSON models
+and writes the result as JSON.
 
 ## Install
 
@@ -33,6 +33,8 @@ with its analytical reference.
 
 ## Documentation
 
+- [Capabilities: problems solved, limits and evidence](https://github.com/caekit/caekit/blob/master/docs/CAPABILITIES.md)
+- [Worked examples, including batch runs](https://github.com/caekit/caekit/blob/master/docs/examples.md)
 - [Model and result format](https://github.com/caekit/caekit/blob/master/docs/model.md)
 - [Changelog](https://github.com/caekit/caekit/blob/master/CHANGELOG.md)
 

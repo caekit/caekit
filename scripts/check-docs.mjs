@@ -4,10 +4,12 @@
 //   node scripts/check-docs.mjs
 //
 // AGENTS.md lists what a change has to update. This script checks the parts of that
-// contract that a program can check: every physics kind has its example, page, tests and
-// README row; every output is documented; every crate is described; versions quoted in
-// prose match the manifests; links resolve; published READMEs use absolute links; and every
-// page with Rust examples is compiled by docs/doctests.rs. Only Node.js built-ins are used.
+// contract that a program can check: every physics kind has its example, page, tests,
+// README row, capability entry and llms.txt entry; no capability is advertised for a kind
+// that does not exist; every output is documented; every crate is described; versions
+// quoted in prose match the manifests; links resolve, including those of llms.txt; published
+// READMEs use absolute links; and every page with Rust examples is compiled by
+// docs/doctests.rs. Only Node.js built-ins are used.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -102,6 +104,31 @@ for (const variant of kinds) {
   if (!crateReadme.includes(`\`${kind}\``)) problem(`crates/caekit/README.md: the physics table has no row for \`${kind}\``);
 }
 const known = new Set(kinds.map(snake));
+
+// ---- Capabilities and the index for AI tools -------------------------------------------
+// docs/CAPABILITIES.md advertises a kind only in a row that ends `| `kind` | <status> |`.
+const capabilities = read("docs/CAPABILITIES.md");
+const advertised = new Map();
+for (const [, kind, status] of capabilities.matchAll(/^\|.*\| `([a-z0-9_]+)` \| (Implemented|Experimental) \|$/gm)) {
+  advertised.set(kind, status);
+}
+for (const kind of advertised.keys()) {
+  if (!known.has(kind)) problem(`docs/CAPABILITIES.md lists \`${kind}\` as ${advertised.get(kind)}, but no physics kind has that name`);
+}
+const llms = read("llms.txt");
+for (const variant of kinds) {
+  const kind = snake(variant);
+  if (!advertised.has(kind)) problem(`docs/CAPABILITIES.md: the capability table has no status row for \`${kind}\``);
+  if (!capabilities.includes(`(physics/${kebab(variant)}.md)`)) problem(`docs/CAPABILITIES.md does not link docs/physics/${kebab(variant)}.md`);
+  if (!llms.includes(`[${kind}](`)) problem(`llms.txt does not list the physics kind ${kind}`);
+}
+// llms.txt uses absolute URLs, which tools fetch directly; each must name a file of this checkout.
+const repositoryUrl = /^https:\/\/(?:raw\.githubusercontent\.com\/caekit\/caekit\/master|github\.com\/caekit\/caekit\/(?:blob|tree)\/master)\/(.+)$/;
+for (const [, target] of llms.matchAll(/\]\(([^)\s]+)\)/g)) {
+  const file = repositoryUrl.exec(target)?.[1];
+  if (!file) problem(`llms.txt links ${target}; link files of this repository on its master branch`);
+  else if (!exists(file)) problem(`llms.txt links ${target}, but ${file} does not exist`);
+}
 for (const entry of readdirSync(path.join(root, "examples"))) {
   if (entry.endsWith(".json") && !known.has(path.basename(entry, ".json"))) problem(`examples/${entry} matches no physics kind`);
 }
@@ -216,7 +243,7 @@ if (requireFile("CHANGELOG.md", "release notes come from it") && !/^## \[Unrelea
 if (requireFile("CLAUDE.md", "it points Claude Code at AGENTS.md") && read("CLAUDE.md").trim() !== "@AGENTS.md") {
   problem("CLAUDE.md must contain only '@AGENTS.md': the rules live in one file");
 }
-for (const file of ["AGENTS.md", "CONTRIBUTING.md", "SECURITY.md", "docs/ARCHITECTURE.md", "docs/RELEASING.md", "docs/model.md", "docs/provenance.md", "docs/python.md", "docs/wasm.md"]) {
+for (const file of ["AGENTS.md", "CONTRIBUTING.md", "SECURITY.md", "docs/ARCHITECTURE.md", "docs/CAPABILITIES.md", "docs/RELEASING.md", "docs/ROADMAP.md", "docs/VISION.md", "docs/examples.md", "docs/model.md", "docs/provenance.md", "docs/python.md", "docs/wasm.md", "llms.txt"]) {
   requireFile(file, "AGENTS.md refers to it");
 }
 

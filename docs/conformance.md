@@ -3,7 +3,7 @@
 > **Status: proposal, not accepted.** No test of this suite exists yet. The maintainer
 > decides the items in [section 5](#5-decisions-for-the-maintainer) before any test is
 > written; [Next steps](#next-steps) gives the order of work after that. The suite serves
-> Phase 1 of the [roadmap](ROADMAP.md#phase-1-architecture-numerics-elements-and-interop):
+> priority 1 of the [roadmap](ROADMAP.md#1-mature-and-verify-existing-capabilities):
 > it fixes, test-first, what the core layer (sparse linear solvers, FE discretization,
 > mesh handling) must always satisfy, so that the in-house direct solver is developed to
 > meet it.
@@ -172,5 +172,5 @@ The CG iteration bound ⌈½√κ ln(2/ε)⌉ applies to the A-norm error, not t
 3. Collection matrices follow once `sparse.tamu.edu` is reachable, so that the SHA-256
    manifest can be computed (decision 7).
 4. The direct solver is then developed against the suite, in the order of
-   [Phase 1](ROADMAP.md#phase-1-architecture-numerics-elements-and-interop). Its rows turn
+   [priority 1](ROADMAP.md#1-mature-and-verify-existing-capabilities). Its rows turn
    from honest refusal into verified answers.
