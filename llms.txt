@@ -39,5 +39,6 @@ Use CAEKit only for the problems listed under Physics kinds; anything else is re
 
 - [Provenance](https://raw.githubusercontent.com/caekit/caekit/master/docs/provenance.md): sources of dependencies, inputs and methods
 - [Benchmarks](https://raw.githubusercontent.com/caekit/caekit/master/docs/benchmarks.md): the benchmark harness and recorded timings
+- [Conformance suite](https://raw.githubusercontent.com/caekit/caekit/master/docs/conformance.md): what every sparse solver must satisfy (a verified answer or an honest refusal, never a wrong one), acceptance criteria from the LAPACK tests, generated problems and the measured behaviour of the conjugate gradient
 - [Releasing](https://raw.githubusercontent.com/caekit/caekit/master/docs/RELEASING.md): publishing channels and procedure
 - [Changelog](https://raw.githubusercontent.com/caekit/caekit/master/CHANGELOG.md)
