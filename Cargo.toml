@@ -3,6 +3,7 @@ members = [
     "crates/caekit",
     "crates/caekit-bench",
     "crates/caekit-cli",
+    "crates/caekit-conformance",
     "crates/caekit-fluids",
     "crates/caekit-mechanics",
     "crates/caekit-mesh",

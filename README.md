@@ -162,7 +162,7 @@ this for real engineering questions, each checked against a closed-form value:
 | [docs/provenance.md](docs/provenance.md) | Sources of dependencies, inputs and methods |
 | [docs/RELEASING.md](docs/RELEASING.md) | Publishing channels and the release procedure |
 | [docs/benchmarks.md](docs/benchmarks.md) | The benchmark harness, its method and the recorded results |
-| [docs/conformance.md](docs/conformance.md) | Proposed conformance suite of the core layer, awaiting decisions |
+| [docs/conformance.md](docs/conformance.md) | Conformance suite of the core layer: criteria, generated problems and what the conjugate gradient does on them |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Draft roadmap: priorities, acceptance criteria, open decisions, technical reference |
 | [llms.txt](llms.txt) | A compact index of this documentation for AI tools |
 | [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md) | Rules for human and automated contributors |
@@ -179,6 +179,7 @@ the same public Rust API. [Architecture](docs/ARCHITECTURE.md)
 | `caekit` | Versioned model, physics dispatch, coupled cases, `solve` and run reports |
 | `caekit-cli` | The `caekit` executable, argument handling and JSON I/O |
 | `caekit-bench` | The benchmark harness; not published ([docs/benchmarks.md](docs/benchmarks.md)) |
+| `caekit-conformance` | The conformance suite of the core layer; not published ([docs/conformance.md](docs/conformance.md)) |
 | `caekit-py` | The Python package `caekit` |
 | `caekit-wasm` | The npm package `caekit-wasm` |
 | `caekit-mechanics` | Axial bar, three-dimensional elasticity and thermal expansion |

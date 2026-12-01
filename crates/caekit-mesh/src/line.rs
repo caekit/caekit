@@ -46,10 +46,7 @@ impl AxisFrame {
         if self.origin_m.iter().any(|x| !x.is_finite()) {
             return Err(Error::invalid(path, "frame origin must be finite"));
         }
-        let norm = self
-            .direction
-            .iter()
-            .fold(0.0_f64, |norm, x| norm.hypot(*x));
+        let norm = crate::tetra::length(self.direction);
         if !norm.is_finite() || (norm - 1.0).abs() > 1.0e-12 {
             return Err(Error::invalid(
                 path,

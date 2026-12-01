@@ -36,6 +36,9 @@ caekit-fluids  caekit-thermal  caekit-mechanics domain solvers
      caekit-mesh         caekit-numerics        meshes and regions · sparse systems
           |
      caekit-types                               shared values, balances and errors
+
+caekit-conformance, the conformance suite of the core layer, depends directly on
+caekit-mesh, caekit-numerics and caekit-types.
 ```
 
 | Crate | Depends on | Responsibility | Published to |
@@ -49,6 +52,7 @@ caekit-fluids  caekit-thermal  caekit-mechanics domain solvers
 | `caekit` | all of the above | `Model`, `Physics`, `solve`, `RunReport`, and the coupled cases in `caekit::physics` | crates.io |
 | `caekit-cli` | `caekit` | The `caekit` executable: arguments, file I/O, exit codes | crates.io, GitHub Releases |
 | `caekit-bench` | `caekit` | The benchmark harness: wall time, iterations and peak memory of the reference path ([benchmarks.md](benchmarks.md)) | Not published |
+| `caekit-conformance` | mesh, numerics, types | The conformance suite of the core layer: acceptance criteria, generated problems and the harness that judges a solver run against the original matrix ([conformance.md](conformance.md)) | Not published |
 | `caekit-py` | `caekit` | The Python package `caekit` (PyO3, abi3) | PyPI |
 | `caekit-wasm` | `caekit` | The npm package `caekit-wasm` (wasm-bindgen) and its TypeScript declarations | npm |
 
@@ -89,6 +93,16 @@ change implements them.
   environment or random numbers, so they build for `wasm32-unknown-unknown` and give the
   same result on every platform. Ordered collections (`BTreeMap`) keep assembly and
   serialization deterministic. File and process handling belongs to the surfaces.
+- **Results use correctly rounded operations.** IEEE 754 fixes the bits of `+`, `−`, `×`,
+  `÷` and `sqrt`, but Rust leaves `f64::hypot`, `powi`, `powf` and the transcendental
+  functions to the platform's libm. `caekit_numerics::norm` and the edge lengths of
+  `caekit-mesh` therefore scale by a power of two and take a square root instead of folding
+  with `hypot`. With `hypot`, six of the seven reference reports differed in their last bits
+  between the native and the WASI build, including a balance and the cell index of the mesh
+  quality. Without it, all seven are bitwise identical apart from the `execution` record
+  (both debug builds on x86_64 Linux with rustc 1.97.0, the WASI one run by Node.js, compared with
+  `caekit run` on every file in `examples/`). The mesh quality metric still uses `powf`,
+  which the open decision on [deterministic math](ROADMAP.md#open-decisions) covers.
 - **Surfaces translate.** The command-line tool, the bindings and any future graphical
   interface convert between their host and the two JSON documents and map errors. They
   contain no physics and no numerics.
@@ -122,9 +136,12 @@ in [model.md](model.md), and extend the TypeScript declarations in
 **A new numerical method** goes to `caekit-numerics` when it is independent of physics.
 It reports a `Convergence` with a true residual, like the existing solve.
 
-**A new surface or crate** depends on `caekit` and stays out of the solvers. Add it to the
-table above, to the workspace table in the README and to the channel table in
-[RELEASING.md](RELEASING.md).
+**A new surface or crate** depends on `caekit` and stays out of the solvers. The one
+exception is `caekit-conformance`: it tests the core layer below `caekit`, whose sparse
+systems `caekit` does not re-export, so it depends on `caekit-mesh`, `caekit-numerics` and
+`caekit-types` directly. It is not published, and no other crate depends on it. Add a new
+crate to the table above, to the workspace table in the README and to the channel table
+in [RELEASING.md](RELEASING.md).
 
 ## Verification layers
 
@@ -132,6 +149,7 @@ table above, to the workspace table in the README and to the channel table in
 | --- | --- | --- |
 | Physics tests | `crates/caekit/tests/<kind>.rs` | Analytical references, refinement orders, balances, rejected inputs |
 | Numerics tests | `crates/caekit-numerics/tests` | Verified residuals; stop reasons that never claim convergence wrongly |
+| Conformance suite | `crates/caekit-conformance/tests` | Every solver run on a generated problem is a verified answer or an honest refusal, judged from the original matrix; mesh checks reject single faults with their path ([conformance.md](conformance.md)) |
 | Model identity | `crates/caekit/tests/model_identity.rs` | The reference models keep their version 1 digest |
 | Command-line tests | `crates/caekit-cli/tests` | Output and exit codes of the real executable |
 | Native against WASI | `scripts/verify-reference-cases.mjs` | Both builds meet the references and agree to a relative 1e-10 |

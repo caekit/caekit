@@ -52,6 +52,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "caekit-conformance"
+version = "0.1.0"
+dependencies = [
+ "caekit-mesh",
+ "caekit-numerics",
+ "caekit-types",
+ "sha2",
+]
+
+[[package]]
 name = "caekit-docs"
 version = "0.1.0"
 dependencies = [

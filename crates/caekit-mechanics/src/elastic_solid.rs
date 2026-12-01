@@ -255,7 +255,11 @@ impl ThermalStrain {
         let values = nodes.map(|node| self.nodal[node]);
         let mean = Self::mean(values);
         // The exact P1 tetrahedral variance follows from E[N_i^2]=1/10 and E[N_i N_j]=1/20.
-        let variance = values.into_iter().map(|v| (v - mean).powi(2)).sum::<f64>() / 20.0;
+        let variance = values
+            .into_iter()
+            .map(|v| (v - mean) * (v - mean))
+            .sum::<f64>()
+            / 20.0;
         (mean, variance)
     }
 }
@@ -869,7 +873,7 @@ fn mechanical_balances(
         )?;
         if let Some(settings) = coupled_settings {
             let applied = loads.iter().skip(i).step_by(3);
-            let scale = applied.clone().fold(0.0_f64, |norm, f| norm.hypot(*f));
+            let scale = caekit_numerics::norm(&applied.clone().copied().collect::<Vec<_>>());
             if scale > 0.0 {
                 // A sum of n residual components is bounded by sqrt(n) times
                 // their L2 norm. Thermal equivalent loads are internal forces.
