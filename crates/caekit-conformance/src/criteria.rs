@@ -240,9 +240,10 @@ pub enum Criterion {
 /// Both are 2-norms of `b − A x` for the same x, summed in possibly different orders. Each
 /// computed residual vector differs from the exact one by at most
 /// [`SparseMatrix::residual_rounding_bounds`] per row, so the two vectors differ by at most
-/// twice the 2-norm of those bounds. Folding n terms with `hypot` adds a relative error of at
-/// most n ε to each norm. The allowance is the sum of both terms. A reported value that is not
-/// finite never agrees.
+/// twice the 2-norm of those bounds. [`caekit_numerics::norm`] sums n scaled squares, each
+/// rounded once, and takes a correctly rounded square root, which halves the relative error of the
+/// sum: about `(n/4 + 1/2) ε`, below n ε for every n ≥ 1, in each norm. The allowance is the sum
+/// of both terms. A reported value that is not finite never agrees.
 pub fn residual_agreement(a: &SparseMatrix, x: &[f64], b: &[f64], reported: f64) -> Check {
     let recomputed = norm(&a.residual(x, b));
     let rounding = norm(&a.residual_rounding_bounds(x, b));
