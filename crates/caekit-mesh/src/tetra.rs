@@ -167,7 +167,8 @@ impl TetraMesh {
     /// Validates the mesh and derives element geometry, boundary triangles and mesh metrics.
     ///
     /// `path` is the model path of the mesh; it prefixes error paths and becomes
-    /// [`MeshMetrics::name`]. Returns [`Error::InvalidModel`] when:
+    /// [`MeshMetrics::name`]. Returns [`Error::InvalidModel`], whose path names the offending
+    /// field, such as `{path}.cells[3]` or `{path}.boundary_regions[1].faces[0]`, when:
     ///
     /// - there are fewer than four vertices or no cells, or a coordinate is not finite;
     /// - a cell has an out-of-range or repeated vertex index, has the same vertex set as an earlier
@@ -353,12 +354,18 @@ impl TetraMesh {
             let assigned = &region.faces;
             let region = &region.name;
             let region_path = format!("{path}.boundary_regions[{i}]");
-            nonempty(&region_path, region)?;
+            nonempty(&format!("{region_path}.name"), region)?;
             if boundaries.contains_key(region.as_str()) {
-                return Err(Error::invalid(region_path, "duplicate region name"));
+                return Err(Error::invalid(
+                    format!("{region_path}.name"),
+                    "duplicate region name",
+                ));
             }
             if assigned.is_empty() {
-                return Err(Error::invalid(region_path, "region has no faces"));
+                return Err(Error::invalid(
+                    format!("{region_path}.faces"),
+                    "region has no faces",
+                ));
             }
             let mut triangles = Vec::with_capacity(assigned.len());
             let mut owners = adjacency.as_mut().map(|faces| {
@@ -372,7 +379,7 @@ impl TetraMesh {
                 key.sort_unstable();
                 let Some(owner) = faces.remove(&key).filter(|owner| owner.other.is_none()) else {
                     return Err(Error::invalid(
-                        format!("{region_path}[{i}]"),
+                        format!("{region_path}.faces[{i}]"),
                         "region references an unknown, interior, or already assigned face",
                     ));
                 };
