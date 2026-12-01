@@ -215,6 +215,7 @@ pub fn manufactured(dimension: Dimension, k: usize) -> Option<Problem> {
     let inverse = inverse_norm_inf(k);
     let rcond = (dimension == Dimension::One && k > 0).then(|| 1.0 / (matrix.norm_inf() * inverse));
     Some(Problem {
+        singular_pivot: None,
         name: format!("G2 {}D k={k}", dimension.axes()),
         matrix,
         rhs,
@@ -289,6 +290,7 @@ pub fn shifted(k: usize, below: usize) -> Option<Shifted> {
     let rhs = matrix.multiply(&x);
     let mut shifted = Shifted {
         problem: Problem {
+            singular_pivot: None,
             name: format!("G2 1D k={k} shifted below={below}"),
             matrix,
             rhs,

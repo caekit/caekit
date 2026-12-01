@@ -3,7 +3,13 @@
 //!
 //! The ratios C1, C3, C4, C5 and C9 follow the LAPACK test routines DGET02, DGET07, DSYT01,
 //! DGET04 and DGET07 (Reference-LAPACK, `TESTING/LIN`); docs/provenance.md cites them. A ratio
-//! passes when it is below [`THRESH`]; C9 passes below 1.
+//! passes when it is below [`THRESH`]; C9 passes below 1. Every ratio and every guard taken from
+//! LAPACK divides by [`LAPACK_EPS`], the unit LAPACK's own tests use, so that THRESH means the
+//! same here as there.
+//!
+//! Every function that takes vectors panics when a vector does not have `a.size()` entries, or,
+//! without a matrix, when `x` and `x_exact` differ in length. The harness checks the lengths of a
+//! problem before it calls them.
 
 use caekit_numerics::norm;
 
@@ -24,18 +30,38 @@ pub const THRESH: f64 = 30.0;
 /// with margin, so the comparison never fails because of the rounding of the comparison itself.
 const BOUND_SLACK: f64 = 16.0 * f64::EPSILON;
 
-/// C1, the solution residual ratio `‖b − A x‖₁ / (‖A‖₁ ‖x‖₁ ε)` of LAPACK DGET02.
+/// The ε of every LAPACK-derived ratio and guard (C1, C2 for direct solvers, C3, C4, C5, C9 and
+/// C10): `2⁻⁵³`, the unit roundoff of binary64.
 ///
-/// As in DGET02, the ratio is `1/ε` when `‖A‖₁` or `‖x‖₁` is zero, and it has no factor n.
+/// Reference-LAPACK's `DLAMCH('Epsilon')` returns `EPSILON(0d0) * 0.5` under rounding to
+/// nearest (`INSTALL/dlamch.f`), and DGET02, DGET04, DGET07, DSYT01 and DGERFS all divide by it.
+/// `f64::EPSILON` is `2⁻⁵²`, twice as large; using it would make [`THRESH`] = 30 as lax as 60 in
+/// LAPACK's units. Rounding-error bounds of this crate keep `f64::EPSILON`, which is not a LAPACK
+/// quantity.
+pub const LAPACK_EPS: f64 = f64::EPSILON / 2.0;
+
+/// C1, the solution residual ratio `‖b − A x‖₁ / (‖A‖₁ ‖x‖₁ ε)` of LAPACK DGET02, with
+/// ε = [`LAPACK_EPS`] and no factor n.
+///
+/// As in DGET02, the ratio is 0 for an empty matrix and `1/ε` when `‖A‖₁` or `‖x‖₁` is zero or
+/// NaN. It is also 0 when the recomputed residual is exactly zero, checked first: x then solves
+/// the binary64 system exactly, for example x = 0 for b = 0. DGET02 does not need that case,
+/// because LAPACK never tests a zero solution; CAEKit departs from it so that an exact answer is
+/// never judged wrong. A zero x with a nonzero b still gives `1/ε`.
 pub fn residual_ratio(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f64 {
-    let epsilon = f64::EPSILON;
+    if a.size() == 0 {
+        return 0.0;
+    }
+    let r_norm = vector_norm_one(&a.residual(x, b));
+    if r_norm == 0.0 {
+        return 0.0;
+    }
     let a_norm = a.norm_one();
     let x_norm = vector_norm_one(x);
     if a_norm.is_nan() || a_norm <= 0.0 || x_norm.is_nan() || x_norm <= 0.0 {
-        return 1.0 / epsilon;
+        return 1.0 / LAPACK_EPS;
     }
-    let r_norm = vector_norm_one(&a.residual(x, b));
-    ((r_norm / a_norm) / x_norm) / epsilon
+    ((r_norm / a_norm) / x_norm) / LAPACK_EPS
 }
 
 /// C2, the normwise backward error `η = ‖b − A x‖∞ / (‖A‖∞ ‖x‖∞ + ‖b‖∞)` (Rigal and Gaches
@@ -43,9 +69,11 @@ pub fn residual_ratio(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f64 {
 ///
 /// η is the smallest relative perturbation of A and b, measured in the ∞-norm, for which x is an
 /// exact solution. It is 0 for a zero residual and +∞ for a nonzero residual with a zero
-/// denominator. A direct solver passes when `η / ε` is below [`THRESH`]. An iterative solver is
-/// gated by [`iterative_residual_gate`] instead, which implies `η ≤ rtol` for zero absolute
-/// tolerance because the denominator is at least `‖b‖` (decision 2).
+/// denominator. A direct solver passes when `η / ε` is below [`THRESH`], with ε =
+/// [`LAPACK_EPS`]. An iterative solver is gated by [`iterative_residual_gate`] instead, in the
+/// 2-norm: with zero absolute tolerance it bounds `‖r‖₂ / ‖b‖₂` by rtol. Because
+/// `‖r‖∞ ≤ ‖r‖₂ ≤ rtol ‖b‖₂ ≤ rtol √n ‖b‖∞` and the denominator of η is at least `‖b‖∞`, the
+/// reported η of an iterative answer is then at most `√n · rtol`, not rtol (decision 2).
 pub fn normwise_backward_error(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f64 {
     let r_norm = vector_norm_inf(&a.residual(x, b));
     if r_norm == 0.0 {
@@ -63,7 +91,8 @@ pub fn normwise_backward_error(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f64 {
 /// Prager 1964), with the underflow guard of LAPACK DGERFS.
 ///
 /// For row i, with `nzᵢ` its number of stored entries plus one, `SAFE1 = nzᵢ · f64::MIN_POSITIVE`
-/// and `SAFE2 = SAFE1 / ε`: a denominator above SAFE2 gives `|rᵢ| / denᵢ`, any other gives
+/// (DLAMCH's safe minimum) and `SAFE2 = SAFE1 / ε` with ε = [`LAPACK_EPS`]: a denominator above
+/// SAFE2 gives `|rᵢ| / denᵢ`, any other gives
 /// `(|rᵢ| + SAFE1) / (denᵢ + SAFE1)`. DGERFS uses `NZ = N + 1` for every row; the row count plus
 /// one is the CAEKit adaptation for sparse rows, documented in docs/conformance.md.
 pub fn componentwise_backward_error(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f64 {
@@ -73,7 +102,7 @@ pub fn componentwise_backward_error(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f
     for row in 0..a.size() {
         let nz = (a.row(row).0.len() + 1) as f64;
         let safe1 = nz * f64::MIN_POSITIVE;
-        let safe2 = safe1 / f64::EPSILON;
+        let safe2 = safe1 / LAPACK_EPS;
         let denominator = scale[row] + b[row].abs();
         let r = residual[row].abs();
         let ratio = if denominator > safe2 {
@@ -92,7 +121,8 @@ pub fn componentwise_backward_error(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f
 /// The scaled form of C3 that LAPACK DGET07 uses for its second test, `ω / ((nz+1) ε + (nz+1)
 /// UNFL / max(AXBI, (nz+1) UNFL))`.
 ///
-/// `UNFL` is `f64::MIN_POSITIVE` and `AXBI` the smallest entry of `|A| |x| + |b|`. DGET07 uses N
+/// ε is [`LAPACK_EPS`], `UNFL` is `f64::MIN_POSITIVE` and `AXBI` the smallest entry of
+/// `|A| |x| + |b|`. DGET07 uses N
 /// where this uses `nz`, the largest number of stored entries in a row, for the same reason as
 /// [`componentwise_backward_error`]. A direct solver passes below [`THRESH`]; for an iterative
 /// solver the value is reported only (decision 3).
@@ -105,16 +135,17 @@ pub fn componentwise_ratio(a: &SparseMatrix, x: &[f64], b: &[f64], omega: f64) -
         .zip(b)
         .map(|(scale, b)| scale + b.abs())
         .fold(f64::INFINITY, f64::min);
-    omega / (nz1 * f64::EPSILON + nz1 * unfl / axbi.max(nz1 * unfl))
+    omega / (nz1 * LAPACK_EPS + nz1 * unfl / axbi.max(nz1 * unfl))
 }
 
-/// C5, the forward error ratio `‖x − x*‖∞ · RCOND / (‖x*‖∞ ε)` of LAPACK DGET04.
+/// C5, the forward error ratio `‖x − x*‖∞ · RCOND / (‖x*‖∞ ε)` of LAPACK DGET04, with ε =
+/// [`LAPACK_EPS`].
 ///
 /// `rcond` must be the exact reciprocal condition number, analytic or from an explicit inverse,
 /// never an estimate. As in DGET04, a negative `rcond` gives `1/ε`; a zero `x*` gives 0 when `x`
 /// equals it and `1/ε` otherwise.
 pub fn forward_error_ratio(x: &[f64], x_exact: &[f64], rcond: f64) -> f64 {
-    let epsilon = f64::EPSILON;
+    let epsilon = LAPACK_EPS;
     if rcond < 0.0 {
         return 1.0 / epsilon;
     }
@@ -137,6 +168,7 @@ pub fn forward_error_ratio(x: &[f64], x_exact: &[f64], rcond: f64) -> f64 {
 /// `‖x̂ − x*‖∞ ≤ ‖A⁻¹‖∞ (‖r‖∞ + ‖b − A x*‖∞)`. The exact residual is bounded by the computed one
 /// plus [`SparseMatrix::residual_rounding_bounds`]. When `rhs_rounded` is true, b was computed in
 /// binary64 as `A x*`, and the same bound limits `‖b − A x*‖∞`; when false, b is exactly `A x*`.
+/// Those bounds include gradual underflow, so the check holds for subnormal values too.
 /// `inverse_norm_inf` must be an upper bound of `‖A⁻¹‖∞`, so the check needs no estimate.
 pub fn forward_error_bound(
     a: &SparseMatrix,
@@ -172,7 +204,9 @@ pub struct Check {
     /// The limit: a strict upper bound for the ratios, an inclusive one for residuals and
     /// forward errors, as each constructor states.
     pub limit: f64,
-    /// Whether the value meets the limit. A NaN value never does.
+    /// Whether the value meets the limit. For a gated check ([`Check::below`],
+    /// [`Check::at_most`]) a NaN value never does; a [`Check::reported`] value always holds, NaN
+    /// included, because it is not gated (decision 3).
     pub holds: bool,
 }
 
@@ -213,7 +247,7 @@ impl Check {
 pub enum Criterion {
     /// C1, [`residual_ratio`].
     ResidualRatio,
-    /// C2 for a direct solver, [`normwise_backward_error`] divided by ε.
+    /// C2 for a direct solver, [`normwise_backward_error`] divided by [`LAPACK_EPS`].
     BackwardErrorRatio,
     /// C2 reported for an iterative solver, [`normwise_backward_error`].
     NormwiseBackwardError,
@@ -231,8 +265,16 @@ pub enum Criterion {
     ForwardErrorEstimate,
     /// C12, [`residual_agreement`].
     ResidualAgreement,
-    /// The threshold in the convergence record against the one the settings define.
+    /// The threshold in the convergence record against the one the solver's declared settings
+    /// define.
     ThresholdAgreement,
+    /// The tolerances an iterative solver declares are valid: `0 < relative < 1` and `absolute`
+    /// finite and nonnegative, as `LinearSettings::validate` requires. The value is 0 when they
+    /// are and 1 when they are not.
+    DeclaredTolerance,
+    /// C8, the pivot at which a direct solver refused a singular problem against the predicted
+    /// one. The value is the reported pivot, or NaN when none was reported.
+    BreakdownPivot,
 }
 
 /// C12, agreement of the residual norm a solver reports with the one the harness recomputes.
@@ -266,7 +308,8 @@ pub fn residual_threshold(b: &[f64], relative: f64, absolute: f64) -> f64 {
 ///
 /// The allowance covers a solver whose own residual lies just below the threshold while the
 /// harness's, summed in another order, lies just above it. With zero absolute tolerance the gate
-/// implies `η ≤ rtol` up to that allowance (decision 2).
+/// bounds `‖r‖₂ / ‖b‖₂` by rtol up to that allowance, which bounds the ∞-norm η of
+/// [`normwise_backward_error`] by `√n · rtol` (decision 2).
 pub fn iterative_residual_gate(a: &SparseMatrix, x: &[f64], b: &[f64], threshold: f64) -> Check {
     let recomputed = norm(&a.residual(x, b));
     let rounding = norm(&a.residual_rounding_bounds(x, b));
@@ -278,10 +321,11 @@ pub fn iterative_residual_gate(a: &SparseMatrix, x: &[f64], b: &[f64], threshold
 /// C9, the ratio `‖x − x*‖∞ / (‖x‖∞ FERR)` of the first test of LAPACK DGET07, which passes below
 /// 1.
 ///
-/// As in DGET07, `‖x‖∞` is raised to at least `f64::MIN_POSITIVE`, and the ratio is `1/ε` when
-/// the relative error exceeds the bound or would overflow.
+/// As in DGET07, `‖x‖∞` is raised to at least `f64::MIN_POSITIVE`, and the ratio is
+/// `1/ε` (ε = [`LAPACK_EPS`]) when the relative error exceeds the bound or would overflow. The
+/// test passes when the ratio is strictly below 1, so an error equal to FERR fails.
 pub fn forward_error_estimate_ratio(x: &[f64], x_exact: &[f64], ferr: f64) -> f64 {
-    let epsilon = f64::EPSILON;
+    let epsilon = LAPACK_EPS;
     let unfl = f64::MIN_POSITIVE;
     let x_norm = vector_norm_inf(x).max(unfl);
     let difference = difference_norm_inf(x, x_exact);
@@ -325,17 +369,26 @@ pub struct LdltFactors {
     pub blocks: Vec<DiagonalBlock>,
 }
 
-/// C4, the reconstruction ratio `‖P A Pᵀ − L D Lᵀ‖₁ / (n ‖A‖₁ ε)` of LAPACK DSYT01.
+/// C4, the reconstruction ratio `‖P A Pᵀ − L D Lᵀ‖₁ / (n ‖A‖₁ ε)` of LAPACK DSYT01, with ε =
+/// [`LAPACK_EPS`].
 ///
 /// Returns `None` when the factors are malformed: the permutation is not a bijection of
-/// `0..n`, L has an entry on or above the diagonal, the block widths do not add up to n, or a
-/// size disagrees. As in DSYT01, a zero `‖A‖₁` gives 0 for an exact reconstruction and `1/ε`
-/// otherwise.
+/// `0..n`, L has an entry on or above the diagonal or a value that is not finite, a block of D
+/// is not finite, the block widths do not add up to n, or a size disagrees. A NaN in A gives a
+/// NaN ratio, which fails the threshold. As in DSYT01, a zero `‖A‖₁` gives 0 for an exact
+/// reconstruction and `1/ε` otherwise.
 pub fn reconstruction_ratio(a: &SparseMatrix, factors: &LdltFactors) -> Option<f64> {
     let n = a.size();
     if factors.lower.size() != n
         || !crate::symbolic::is_permutation(&factors.permutation, n)
-        || factors.lower.entries().any(|(i, j, _)| j >= i)
+        || factors
+            .lower
+            .entries()
+            .any(|(i, j, value)| j >= i || !value.is_finite())
+        || !factors.blocks.iter().all(|block| match *block {
+            DiagonalBlock::One(d) => d.is_finite(),
+            DiagonalBlock::Two(entries) => entries.iter().all(|value| value.is_finite()),
+        })
         || factors
             .blocks
             .iter()
@@ -382,10 +435,12 @@ pub fn reconstruction_ratio(a: &SparseMatrix, factors: &LdltFactors) -> Option<f
     for ((_, j), value) in product {
         column_sums[j] += value.abs();
     }
-    let difference = column_sums.into_iter().fold(0.0, f64::max);
+    let difference = crate::matrix::vector_norm_inf(&column_sums);
     let a_norm = a.norm_one();
-    let epsilon = f64::EPSILON;
-    Some(if a_norm > 0.0 {
+    let epsilon = LAPACK_EPS;
+    Some(if a_norm.is_nan() || difference.is_nan() {
+        f64::NAN
+    } else if a_norm > 0.0 {
         ((difference / n as f64) / a_norm) / epsilon
     } else if difference == 0.0 {
         0.0
@@ -410,39 +465,107 @@ pub struct Inertia {
 /// A 2 × 2 block `[[a, b], [b, c]]` is counted by the signs of its eigenvalues: a negative
 /// determinant `ac − b²` gives one of each sign; a positive one gives two of the sign of `a + c`;
 /// a zero determinant gives one zero and one eigenvalue of the sign of `a + c` (two zeros when
-/// that is zero too). Bunch–Kaufman 2 × 2 pivots always have a negative determinant; other
-/// pivoting rules need not.
-pub fn inertia(blocks: &[DiagonalBlock]) -> Inertia {
+/// that is zero too). The sign of the determinant is decided exactly, from the integer mantissas
+/// and exponents of a, b and c, because a rounded `a * c − b * b` can have the wrong sign: for
+/// `[[3, 1], [1, fl(1/3)]]` it is 0 although the determinant is −2⁻⁵⁴. The sign of `a + c` is that
+/// of its rounded sum, which rounding never changes. Bunch–Kaufman 2 × 2 pivots always have a
+/// negative determinant; other pivoting rules need not.
+///
+/// Returns `None` when a pivot is not finite, which is a malformed factor, not a zero eigenvalue.
+pub fn inertia(blocks: &[DiagonalBlock]) -> Option<Inertia> {
     let mut inertia = Inertia::default();
-    let mut count = |value: f64| {
-        if value > 0.0 {
-            inertia.positive += 1;
-        } else if value < 0.0 {
-            inertia.negative += 1;
-        } else {
-            inertia.zero += 1;
-        }
+    let mut count = |sign: std::cmp::Ordering| match sign {
+        std::cmp::Ordering::Greater => inertia.positive += 1,
+        std::cmp::Ordering::Less => inertia.negative += 1,
+        std::cmp::Ordering::Equal => inertia.zero += 1,
     };
+    let sign = |value: f64| value.partial_cmp(&0.0).expect("finite values were checked");
     for block in blocks {
         match *block {
-            DiagonalBlock::One(d) => count(d),
+            DiagonalBlock::One(d) => {
+                if !d.is_finite() {
+                    return None;
+                }
+                count(sign(d));
+            }
             DiagonalBlock::Two([a, b, c]) => {
-                let determinant = a * c - b * b;
-                let trace = a + c;
-                if determinant < 0.0 {
-                    count(1.0);
-                    count(-1.0);
-                } else if determinant > 0.0 {
-                    count(trace);
-                    count(trace);
-                } else {
-                    count(0.0);
-                    count(trace);
+                if !(a.is_finite() && b.is_finite() && c.is_finite()) {
+                    return None;
+                }
+                let trace = sign(a + c);
+                match determinant_sign(a, b, c) {
+                    std::cmp::Ordering::Less => {
+                        count(std::cmp::Ordering::Greater);
+                        count(std::cmp::Ordering::Less);
+                    }
+                    std::cmp::Ordering::Greater => {
+                        count(trace);
+                        count(trace);
+                    }
+                    std::cmp::Ordering::Equal => {
+                        count(std::cmp::Ordering::Equal);
+                        count(trace);
+                    }
                 }
             }
         }
     }
-    inertia
+    Some(inertia)
+}
+
+/// The exact sign of `a c − b²` for finite a, b and c.
+fn determinant_sign(a: f64, b: f64, c: f64) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let ac_sign = sign_of(a) * sign_of(c);
+    if b == 0.0 {
+        return ac_sign.cmp(&0);
+    }
+    // b² > 0, so a c ≤ 0 makes the determinant negative.
+    if ac_sign <= 0 {
+        return Ordering::Less;
+    }
+    let (ma, ea) = mantissa_exponent(a);
+    let (mb, eb) = mantissa_exponent(b);
+    let (mc, ec) = mantissa_exponent(c);
+    // |a c| = mp 2^ep and b² = mq 2^eq exactly; the mantissas have at most 106 bits.
+    let (mp, ep) = (u128::from(ma) * u128::from(mc), ea + ec);
+    let (mq, eq) = (u128::from(mb) * u128::from(mb), 2 * eb);
+    let top = |m: u128, e: i32| (128 - m.leading_zeros()) as i32 + e;
+    match top(mp, ep).cmp(&top(mq, eq)) {
+        Ordering::Equal => {
+            // Same leading bit position: shift the one with the larger exponent down to the
+            // other's exponent, which cannot overflow because both then have the same length.
+            if ep >= eq {
+                (mp << (ep - eq) as u32).cmp(&mq)
+            } else {
+                mp.cmp(&(mq << (eq - ep) as u32))
+            }
+        }
+        unequal => unequal,
+    }
+}
+
+/// −1, 0 or 1 for a finite value.
+fn sign_of(value: f64) -> i32 {
+    if value > 0.0 {
+        1
+    } else if value < 0.0 {
+        -1
+    } else {
+        0
+    }
+}
+
+/// `|value| = m · 2^e` exactly, for a finite nonzero value.
+fn mantissa_exponent(value: f64) -> (u64, i32) {
+    let bits = value.abs().to_bits();
+    let exponent = (bits >> 52) as i32;
+    let fraction = bits & ((1 << 52) - 1);
+    if exponent == 0 {
+        (fraction, -1074)
+    } else {
+        (fraction | (1 << 52), exponent - 1075)
+    }
 }
 
 /// A violation of the refinement rule C10.
@@ -464,7 +587,8 @@ pub enum RefinementViolation {
 /// returned.
 ///
 /// `omegas[0]` is the componentwise backward error of the initial solve and `omegas[s]` that
-/// after refinement step s. DGERFS takes another step only while `ω > ε`, `2ω ≤ ω_prev` (with
+/// after refinement step s. DGERFS takes another step only while `ω > ε` (ε =
+/// [`LAPACK_EPS`]), `2ω ≤ ω_prev` (with
 /// `ω_prev = 3` before the first step) and at most five steps have been taken. The rule does not
 /// make ω monotone, so `returned` must index the first smallest entry.
 pub fn refinement_rule(omegas: &[f64], returned: usize) -> Result<(), RefinementViolation> {
@@ -478,7 +602,7 @@ pub fn refinement_rule(omegas: &[f64], returned: usize) -> Result<(), Refinement
     }
     let continues = |s: usize| {
         let previous = if s == 0 { 3.0 } else { omegas[s - 1] };
-        omegas[s] > f64::EPSILON && 2.0 * omegas[s] <= previous && s < MAX_STEPS
+        omegas[s] > LAPACK_EPS && 2.0 * omegas[s] <= previous && s < MAX_STEPS
     };
     if let Some(s) = (0..steps).find(|&s| !continues(s)) {
         return Err(RefinementViolation::StepAfterStop(s + 1));

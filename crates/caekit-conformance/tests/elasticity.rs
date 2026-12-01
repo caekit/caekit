@@ -533,6 +533,7 @@ fn conjugate_gradient_solves_the_dirichlet_problem() {
 fn assess_free(k: usize, name: &str, rhs: impl Fn(&SparseMatrix) -> Vec<f64>) -> Assessment {
     let matrix = free_stiffness(k, lame()).expect("the test sizes are in range");
     let problem = Problem {
+        singular_pivot: None,
         name: format!("G7 free elasticity k={k} {name}"),
         rhs: rhs(&matrix),
         matrix,

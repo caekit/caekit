@@ -3,7 +3,7 @@
 use caekit_numerics::{Convergence, LinearSettings, StopReason};
 
 use crate::criteria::{
-    Check, Criterion, THRESH, componentwise_backward_error, componentwise_ratio,
+    Check, Criterion, LAPACK_EPS, THRESH, componentwise_backward_error, componentwise_ratio,
     forward_error_bound, forward_error_ratio, iterative_residual_gate, normwise_backward_error,
     residual_agreement, residual_ratio, residual_threshold,
 };
@@ -17,16 +17,19 @@ pub struct Problem {
     pub name: String,
     /// The original, unpermuted matrix.
     pub matrix: SparseMatrix,
-    /// The right-hand side.
+    /// The right-hand side; it must have `matrix.size()` entries.
     pub rhs: Vec<f64>,
     /// The exact solution and its conditioning, when the problem has one.
     pub exact: Option<ExactSolution>,
+    /// For a singular problem, the zero-based index of the first zero pivot of elimination
+    /// without pivoting, at which a direct solver must refuse (C8); `None` otherwise.
+    pub singular_pivot: Option<usize>,
 }
 
 /// A known solution of a [`Problem`] and the exact quantities that turn it into a check.
 #[derive(Debug, Clone)]
 pub struct ExactSolution {
-    /// The solution `x*`.
+    /// The solution `x*`; it must have `matrix.size()` entries.
     pub x: Vec<f64>,
     /// Whether the right-hand side was computed in binary64 as `A x*`, so that it may differ
     /// from the exact product by rounding; false when it is exactly `A x*`.
@@ -38,10 +41,21 @@ pub struct ExactSolution {
     pub rcond: Option<f64>,
 }
 
-/// How a solver's converged answer is judged.
+/// The relative residual tolerance an iterative answer must meet, whatever the solver declares:
+/// the default of `LinearSettings`, the tolerance of every reference model that sets none.
+pub const REQUIRED_RELATIVE_TOLERANCE: f64 = 1.0e-10;
+
+/// The absolute residual tolerance an iterative answer must meet, whatever the solver declares:
+/// the default of `LinearSettings`.
+pub const REQUIRED_ABSOLUTE_TOLERANCE: f64 = 0.0;
+
+/// How a solver's converged answer is judged, as the solver declares it.
 #[derive(Debug, Clone, Copy)]
 pub enum SolverKind {
-    /// An iterative solver that stops at `‖b − A x‖₂ ≤ max(absolute, relative ‖b‖₂)`.
+    /// An iterative solver that stops at `‖b − A x‖₂ ≤ max(absolute, relative ‖b‖₂)`. The
+    /// declared tolerances must be valid and are checked against the solver's own convergence
+    /// record; the answer is gated at [`REQUIRED_RELATIVE_TOLERANCE`] and
+    /// [`REQUIRED_ABSOLUTE_TOLERANCE`].
     Iterative {
         /// The relative residual tolerance.
         relative: f64,
@@ -147,19 +161,63 @@ impl Assessment {
 
 /// Runs `solver` on `problem` and judges the run.
 ///
-/// A run that does not report [`StopReason::Converged`] is an honest refusal. A converged run
-/// must return a finite vector of the right length and a finite convergence record, and must
-/// pass C12 and the criteria of its [`SolverKind`]: for an iterative solver the threshold
-/// agreement and the residual gate (C2), and the forward error bound when the problem gives
-/// `‖A⁻¹‖∞`, with η and the componentwise ratio reported only; for a direct solver C1, C2 and
-/// C3 below [`THRESH`], and C5 when the problem gives RCOND.
+/// A run that does not report [`StopReason::Converged`] is an honest refusal, with one exception:
+/// when a direct solver refuses a problem with a predicted [`Problem::singular_pivot`], it must
+/// report [`StopReason::NumericalBreakdown`] at that pivot (C8), or the run is wrong. A converged
+/// run must return a finite vector of the right length and a finite convergence record, and must
+/// pass C12 and the criteria of its [`SolverKind`]: for an iterative solver valid declared
+/// tolerances, the agreement of its recorded threshold with them, the residual gate (C2) at the
+/// required tolerance, and the forward error bound when the problem gives `‖A⁻¹‖∞`, with η and the
+/// componentwise ratio reported only; for a direct solver C1, C2 and C3 below [`THRESH`], and C5
+/// when the problem gives RCOND.
+///
+/// The residuals, errors and tolerances are the harness's own; the solver declares only whether
+/// it is direct or iterative, which decides the gates. A test that requires the direct gates
+/// asserts the declared kind of the solver it runs.
+///
+/// # Panics
+///
+/// If `problem.rhs` or the exact solution does not have `problem.matrix.size()` entries: a
+/// malformed problem is an error of the test, never a refusal.
 pub fn assess(solver: &impl ConformanceSolver, problem: &Problem) -> Assessment {
+    let n = problem.matrix.size();
+    assert_eq!(
+        problem.rhs.len(),
+        n,
+        "problem {}: the right-hand side must have matrix.size() entries",
+        problem.name
+    );
+    if let Some(exact) = &problem.exact {
+        assert_eq!(
+            exact.x.len(),
+            n,
+            "problem {}: the exact solution must have matrix.size() entries",
+            problem.name
+        );
+    }
     let run = solver.solve(&problem.matrix, &problem.rhs);
     let digest = run_digest(&run.x, &run.convergence);
     if run.convergence.stop_reason != StopReason::Converged {
+        let mut checks = Vec::new();
+        if let (SolverKind::Direct, Some(pivot)) = (solver.kind(), problem.singular_pivot) {
+            let reported = run.breakdown_pivot.map_or(f64::NAN, |p| p as f64);
+            let holds = run.convergence.stop_reason == StopReason::NumericalBreakdown
+                && run.breakdown_pivot == Some(pivot);
+            checks.push(Check {
+                criterion: Criterion::BreakdownPivot,
+                value: reported,
+                limit: pivot as f64,
+                holds,
+            });
+        }
+        let verdict = if checks.iter().all(|check| check.holds) {
+            Verdict::HonestRefusal
+        } else {
+            Verdict::Wrong
+        };
         return Assessment {
-            verdict: Verdict::HonestRefusal,
-            checks: Vec::new(),
+            verdict,
+            checks,
             digest,
             run,
         };
@@ -167,7 +225,6 @@ pub fn assess(solver: &impl ConformanceSolver, problem: &Problem) -> Assessment 
     let a = &problem.matrix;
     let b = &problem.rhs;
     let x = &run.x;
-    let n = a.size();
     let record = &run.convergence;
     let finite_record = record.residual_threshold.is_none_or(f64::is_finite)
         && record
@@ -188,14 +245,24 @@ pub fn assess(solver: &impl ConformanceSolver, problem: &Problem) -> Assessment 
     let omega = componentwise_backward_error(a, x, b);
     match solver.kind() {
         SolverKind::Iterative { relative, absolute } => {
-            let threshold = residual_threshold(b, relative, absolute);
+            let valid = 0.0 < relative && relative < 1.0 && absolute.is_finite() && absolute >= 0.0;
+            checks.push(Check::at_most(
+                Criterion::DeclaredTolerance,
+                if valid { 0.0 } else { 1.0 },
+                0.0,
+            ));
+            // The recorded threshold is checked against the declared settings, as each norm may
+            // round differently (C12); the answer is gated at the required tolerance.
+            let declared = residual_threshold(b, relative, absolute);
             let reported_threshold = record.residual_threshold.unwrap_or(f64::NAN);
             checks.push(Check::at_most(
                 Criterion::ThresholdAgreement,
-                (reported_threshold - threshold).abs(),
-                2.0 * n as f64 * f64::EPSILON * threshold,
+                (reported_threshold - declared).abs(),
+                2.0 * n as f64 * f64::EPSILON * declared,
             ));
-            checks.push(iterative_residual_gate(a, x, b, threshold));
+            let required =
+                residual_threshold(b, REQUIRED_RELATIVE_TOLERANCE, REQUIRED_ABSOLUTE_TOLERANCE);
+            checks.push(iterative_residual_gate(a, x, b, required));
             checks.push(Check::reported(
                 Criterion::NormwiseBackwardError,
                 normwise_backward_error(a, x, b),
@@ -225,7 +292,7 @@ pub fn assess(solver: &impl ConformanceSolver, problem: &Problem) -> Assessment 
             ));
             checks.push(Check::below(
                 Criterion::BackwardErrorRatio,
-                normwise_backward_error(a, x, b) / f64::EPSILON,
+                normwise_backward_error(a, x, b) / LAPACK_EPS,
                 THRESH,
             ));
             checks.push(Check::below(
@@ -257,5 +324,23 @@ pub fn assess(solver: &impl ConformanceSolver, problem: &Problem) -> Assessment 
         checks,
         digest,
         run,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_required_tolerances_are_the_linear_settings_defaults() {
+        let defaults = LinearSettings::default();
+        assert_eq!(
+            REQUIRED_RELATIVE_TOLERANCE,
+            defaults.relative_residual_tolerance
+        );
+        assert_eq!(
+            REQUIRED_ABSOLUTE_TOLERANCE,
+            defaults.absolute_residual_tolerance
+        );
     }
 }

@@ -67,6 +67,7 @@ pub fn consistent(name: String, matrix: SparseMatrix, rhs_rounded: bool) -> Prob
     let x = integer_field(matrix.size());
     let rhs = matrix.multiply(&x);
     Problem {
+        singular_pivot: None,
         name,
         matrix,
         rhs,
@@ -89,6 +90,7 @@ pub fn inconsistent(name: String, matrix: SparseMatrix) -> Problem {
     let x = integer_field(matrix.size());
     let rhs = matrix.multiply(&x).into_iter().map(|b| b + 1.0).collect();
     Problem {
+        singular_pivot: None,
         name,
         matrix,
         rhs,

@@ -206,7 +206,7 @@ fn check_reference_factorization(k: usize, with_c4: bool) {
     let factors = dense_block_ldlt(&kkt.problem.matrix, &permutation, &widths)
         .expect("no singular pivot in the Haynsworth order");
     assert_eq!(
-        inertia(&factors.blocks),
+        inertia(&factors.blocks).expect("finite pivots"),
         kkt.expected_inertia(),
         "k={k}: inertia of D"
     );
@@ -248,7 +248,7 @@ fn duplicated_constraint_is_singular() {
             "k={k}"
         );
         assert_eq!(
-            inertia(&factors.blocks),
+            inertia(&factors.blocks).expect("finite pivots"),
             kkt.expected_inertia(),
             "k={k}: inertia of D"
         );

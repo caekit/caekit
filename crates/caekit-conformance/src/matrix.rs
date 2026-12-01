@@ -222,12 +222,15 @@ impl SparseMatrix {
     /// Per-row bound on the rounding error of [`SparseMatrix::residual`] or of a right-hand
     /// side computed as `A x` in binary64.
     ///
-    /// Row `i` gets `(2 kᵢ + 1) ε (|bᵢ| + Σⱼ |aᵢⱼ xⱼ|)`, where `kᵢ` counts the stored entries of
-    /// the row and ε is `f64::EPSILON`. A sum of `kᵢ` products followed by one subtraction has
-    /// an error of at most `γ_(kᵢ+1)` times that scale (Higham 2002, section 3.1), and
-    /// `(2 kᵢ + 1) ε` exceeds `γ_(kᵢ+1) = (kᵢ+1)u / (1 − (kᵢ+1)u)` with `u = ε/2` for every
-    /// matrix that fits in memory. It is the scale that `caekit-numerics` uses for its own
-    /// stagnation test. Pass `b = 0` to bound the rounding of a product `A x` alone.
+    /// Row `i` gets `(2 kᵢ + 1) ε (|bᵢ| + Σⱼ |aᵢⱼ xⱼ|) + (kᵢ + 1) 2⁻¹⁰⁷⁴`, where `kᵢ` counts the
+    /// stored entries of the row and ε is `f64::EPSILON`. With gradual underflow each product is
+    /// `fl(a x) = a x (1 + δ) + η` with `|δ| ≤ u = ε/2` and `|η| ≤ 2⁻¹⁰⁷⁵`, and additions and
+    /// subtractions round only relatively (Higham 2002, section 2.1). A sum of `kᵢ` products
+    /// followed by one subtraction therefore has an error of at most `γ_(kᵢ+1)` times the scale
+    /// plus `kᵢ · 2⁻¹⁰⁷⁵` (amplified by at most `1 + γ_(kᵢ+1)`), and `(2 kᵢ + 1) ε` exceeds
+    /// `γ_(kᵢ+1) = (kᵢ+1)u / (1 − (kᵢ+1)u)` for every matrix that fits in memory. The first term
+    /// is the scale that `caekit-numerics` uses for its own stagnation test. Pass `b = 0` to bound
+    /// the rounding of a product `A x` alone.
     ///
     /// # Panics
     ///
@@ -238,6 +241,8 @@ impl SparseMatrix {
             self.size,
             "vector length must equal the matrix size"
         );
+        // 2⁻¹⁰⁷⁴, the smallest subnormal: twice the absolute error of an underflowing product.
+        let underflow = f64::from_bits(1);
         self.abs_multiply(x)
             .into_iter()
             .zip(b)
@@ -245,24 +250,26 @@ impl SparseMatrix {
             .map(|(row, (scale, b))| {
                 let entries = (self.offsets[row + 1] - self.offsets[row]) as f64;
                 (2.0 * entries + 1.0) * f64::EPSILON * (b.abs() + scale)
+                    + (entries + 1.0) * underflow
             })
             .collect()
     }
 
-    /// The 1-norm, the largest absolute column sum.
+    /// The 1-norm, the largest absolute column sum; NaN when an entry is NaN.
     pub fn norm_one(&self) -> f64 {
         let mut sums = vec![0.0_f64; self.size];
         for (_, column, value) in self.entries() {
             sums[column] += value.abs();
         }
-        sums.into_iter().fold(0.0, f64::max)
+        vector_norm_inf(&sums)
     }
 
-    /// The ∞-norm, the largest absolute row sum.
+    /// The ∞-norm, the largest absolute row sum; NaN when an entry is NaN.
     pub fn norm_inf(&self) -> f64 {
-        (0..self.size)
+        let sums: Vec<f64> = (0..self.size)
             .map(|row| self.row(row).1.iter().map(|value| value.abs()).sum::<f64>())
-            .fold(0.0, f64::max)
+            .collect();
+        vector_norm_inf(&sums)
     }
 
     /// The largest number of stored entries in a row.

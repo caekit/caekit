@@ -324,7 +324,7 @@ fn shifted_inertia_matches_the_sturm_count() {
 
         let factors = tridiagonal_ldlt(a).expect("no zero pivot before the last");
         assert_eq!(
-            inertia(&factors.blocks),
+            inertia(&factors.blocks).expect("finite pivots"),
             Inertia {
                 positive: k - below,
                 negative: below,

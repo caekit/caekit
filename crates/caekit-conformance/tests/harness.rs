@@ -19,6 +19,7 @@ use caekit_numerics::{Convergence, LinearSettings, StopReason, norm};
 fn small_problem() -> Problem {
     let matrix = SparseMatrix::from_dense(&[vec![4.0, 1.0], vec![1.0, 3.0]]).expect("square");
     Problem {
+        singular_pivot: None,
         name: "2x2 SPD".to_owned(),
         matrix,
         rhs: vec![6.0, 7.0],
@@ -241,8 +242,8 @@ fn an_exact_direct_solver_is_verified() {
 
 #[test]
 fn an_inaccurate_direct_solver_is_wrong() {
-    // x = [1, 2 + 2⁻²⁰]: r = [−2⁻²⁰, −3·2⁻²⁰], ‖r‖₁ = 2⁻¹⁸, ‖A‖₁ = 5, ‖x‖₁ ≈ 3, so C1 is about
-    // 2⁻¹⁸/(15ε) ≈ 2.7·10⁹, far above THRESH. An iterative solver with rtol 10⁻¹⁰ would fail too
+    // x = [1, 2 + 2⁻²⁰]: r = [−2⁻²⁰, −3·2⁻²⁰], ‖r‖₁ = 2⁻¹⁸, ‖A‖₁ = 5, ‖x‖₁ = 3 + 2⁻²⁰, so C1 is
+    // 2⁻¹⁸/(5 (3 + 2⁻²⁰) 2⁻⁵³) ≈ 2³⁵/15 ≈ 2.3·10⁹, far above THRESH. An iterative solver with rtol 10⁻¹⁰ would fail too
     // (‖r‖₂ ≈ 3·10⁻⁶), but the direct ratios are the ones that apply here.
     let solver = returning(SolverKind::Direct, vec![1.0, 2.0 + 2f64.powi(-20)], |_| {});
     let assessment = assess(&solver, &small_problem());
@@ -256,6 +257,244 @@ fn an_inaccurate_direct_solver_is_wrong() {
             Criterion::ForwardErrorRatio,
         ]
     );
+}
+
+/// A direct solver that returns `x = [1, 2 + δ]` with `δ = m · 2⁻⁵¹` on [`small_problem`].
+///
+/// For even m every product and sum below is exact: `A x = [6 + δ, 7 + 3δ]`, `r = [−δ, −3δ]`,
+/// `‖x‖₁ = 3 + δ`, `‖x‖∞ = 2 + δ`. With ε = 2⁻⁵³ (so δ = 4mε) the ratios are
+/// C1 = 4δ/(5 (3 + δ) ε) ≈ 16m/15, C2/ε = 3δ/((5 (2 + δ) + 7) ε) ≈ 12m/17,
+/// C3 = (3δ/(14 + 3δ))/(3ε) ≈ 2m/7 (the second row dominates; nz + 1 = 3), and
+/// C5 = (δ/2)(11/25)/ε = 0.88m, each up to a relative O(δ) that is below 10⁻¹⁴ here.
+fn perturbed_direct(m: u32) -> Fake<impl Fn(&SparseMatrix, &[f64]) -> Run> {
+    returning(
+        SolverKind::Direct,
+        vec![1.0, 2.0 + f64::from(m) * 2f64.powi(-51)],
+        |record| record.residual_threshold = None,
+    )
+}
+
+#[test]
+fn the_direct_ratios_bracket_thresh() {
+    // (m, expected C1, C2/ε, C3, C5, the criteria that must fail). m = 26 and 30 bracket C1
+    // between 27.7 and 32.0; m = 34 and 36 bracket C5 between 29.9 and 31.7. THRESH = 30 is
+    // the only threshold in (27.7, 29.9) ∪ … that gives all four outcomes, so a looser or
+    // stricter THRESH changes at least one verdict.
+    let cases = [
+        (26, 416.0 / 15.0, 312.0 / 17.0, 52.0 / 7.0, 22.88, vec![]),
+        (
+            30,
+            32.0,
+            360.0 / 17.0,
+            60.0 / 7.0,
+            26.4,
+            vec![Criterion::ResidualRatio],
+        ),
+        (
+            34,
+            544.0 / 15.0,
+            408.0 / 17.0,
+            68.0 / 7.0,
+            29.92,
+            vec![Criterion::ResidualRatio],
+        ),
+        (
+            36,
+            38.4,
+            432.0 / 17.0,
+            72.0 / 7.0,
+            31.68,
+            vec![Criterion::ResidualRatio, Criterion::ForwardErrorRatio],
+        ),
+    ];
+    for (m, c1, c2, c3, c5, failing) in cases {
+        let assessment = assess(&perturbed_direct(m), &small_problem());
+        for (criterion, expected) in [
+            (Criterion::ResidualRatio, c1),
+            (Criterion::BackwardErrorRatio, c2),
+            (Criterion::ComponentwiseRatio, c3),
+            (Criterion::ForwardErrorRatio, c5),
+        ] {
+            let value = assessment.value(criterion).expect("checked");
+            // The closed forms drop the O(δ) terms, δ = m·2⁻⁵¹ < 2⁻⁴⁵: 10⁻¹² relative covers them.
+            assert!(
+                (value - expected).abs() <= 1e-12 * expected,
+                "m={m} {criterion:?}: {value} against {expected}"
+            );
+        }
+        assert_eq!(failed(&assessment), failing, "m={m}");
+        let verdict = if failing.is_empty() {
+            Verdict::VerifiedAnswer
+        } else {
+            Verdict::Wrong
+        };
+        assert_eq!(assessment.verdict, verdict, "m={m}");
+    }
+}
+
+#[test]
+fn an_exact_zero_answer_of_a_direct_solver_is_verified() {
+    // b = 0: x = 0 solves A x = b exactly, so C1 is 0, not DGET02's 1/ε for a zero x.
+    let mut problem = small_problem();
+    problem.rhs = vec![0.0, 0.0];
+    problem.exact = Some(ExactSolution {
+        x: vec![0.0, 0.0],
+        rhs_rounded: false,
+        inverse_norm_inf: Some(5.0 / 11.0),
+        rcond: Some(11.0 / 25.0),
+    });
+    let solver = returning(SolverKind::Direct, vec![0.0, 0.0], |record| {
+        record.residual_threshold = None;
+    });
+    let assessment = assess(&solver, &problem);
+    assert_eq!(
+        assessment.verdict,
+        Verdict::VerifiedAnswer,
+        "{:?}",
+        assessment.failures()
+    );
+    assert_eq!(assessment.value(Criterion::ResidualRatio), Some(0.0));
+}
+
+#[test]
+fn a_recorded_threshold_is_checked_to_its_rounding_allowance() {
+    // The allowance is 2nε = 4ε relative for n = 2 (f64::EPSILON): a threshold off by 2ε
+    // agrees, one off by 8ε does not.
+    let epsilon = f64::EPSILON;
+    let solver = returning(iterative(), vec![1.0, 2.0], move |record| {
+        record.residual_threshold = record.residual_threshold.map(|t| t * (1.0 + 2.0 * epsilon));
+    });
+    assert_eq!(
+        assess(&solver, &small_problem()).verdict,
+        Verdict::VerifiedAnswer
+    );
+    let solver = returning(iterative(), vec![1.0, 2.0], move |record| {
+        record.residual_threshold = record.residual_threshold.map(|t| t * (1.0 + 8.0 * epsilon));
+    });
+    let assessment = assess(&solver, &small_problem());
+    assert_eq!(failed(&assessment), vec![Criterion::ThresholdAgreement]);
+}
+
+#[test]
+fn an_iterative_answer_is_gated_at_the_required_tolerance() {
+    // A solver that declares rtol = 1/2 and returns x = x*/2: r = b/2, ‖r‖₂ = ‖b‖₂/2, which meets
+    // its own threshold but not the suite's 10⁻¹⁰ ‖b‖₂. Its record tells the truth.
+    let lax = SolverKind::Iterative {
+        relative: 0.5,
+        absolute: 0.0,
+    };
+    let solver = returning(lax, vec![0.5, 1.0], |record| {
+        record.residual_threshold = Some(0.5 * 85f64.sqrt());
+    });
+    let assessment = assess(&solver, &small_problem());
+    assert_eq!(failed(&assessment), vec![Criterion::ResidualThreshold]);
+    assert_eq!(assessment.verdict, Verdict::Wrong);
+    // Invalid declared tolerances are wrong whatever the answer.
+    for (relative, absolute) in [(0.0, 0.0), (1.0, 0.0), (f64::NAN, 0.0), (1e-10, -1.0)] {
+        let kind = SolverKind::Iterative { relative, absolute };
+        let solver = returning(kind, vec![1.0, 2.0], move |record| {
+            let b_norm = 85f64.sqrt();
+            record.residual_threshold = Some(absolute.max(relative * b_norm));
+        });
+        let assessment = assess(&solver, &small_problem());
+        assert!(
+            failed(&assessment).contains(&Criterion::DeclaredTolerance),
+            "{relative}, {absolute}: {:?}",
+            assessment.failures()
+        );
+        assert_eq!(assessment.verdict, Verdict::Wrong);
+    }
+}
+
+#[test]
+fn the_forward_error_bound_uses_the_rounding_of_the_right_hand_side_when_asked() {
+    use caekit_conformance::criteria::forward_error_bound;
+    let mut problem = small_problem();
+    let exact = problem.exact.as_mut().expect("exact solution");
+    exact.rhs_rounded = true;
+    let solver = returning(iterative(), vec![1.0, 2.0], |_| {});
+    let assessment = assess(&solver, &problem);
+    let limit = assessment
+        .checks
+        .iter()
+        .find(|check| check.criterion == Criterion::ForwardErrorBound)
+        .expect("checked")
+        .limit;
+    let a = &problem.matrix;
+    let x = [1.0, 2.0];
+    assert_eq!(
+        limit,
+        forward_error_bound(a, &x, &problem.rhs, &x, 5.0 / 11.0, true).limit
+    );
+    assert_ne!(
+        limit,
+        forward_error_bound(a, &x, &problem.rhs, &x, 5.0 / 11.0, false).limit
+    );
+}
+
+/// `[[1, 1], [1, 1]]` with b = [1, 1]: elimination without pivoting meets a zero pivot at index
+/// 1 (the second row becomes 0), so a direct solver must refuse there (C8).
+fn singular_problem() -> Problem {
+    Problem {
+        singular_pivot: Some(1),
+        name: "singular 2x2".to_owned(),
+        matrix: SparseMatrix::from_dense(&[vec![1.0, 1.0], vec![1.0, 1.0]]).expect("square"),
+        rhs: vec![1.0, 1.0],
+        exact: None,
+    }
+}
+
+fn refusing(
+    kind: SolverKind,
+    stop_reason: StopReason,
+    pivot: Option<usize>,
+) -> Fake<impl Fn(&SparseMatrix, &[f64]) -> Run> {
+    Fake {
+        kind,
+        answer: move |a: &SparseMatrix, b: &[f64]| {
+            let mut convergence = honest_record(a, &[0.0, 0.0], b);
+            convergence.stop_reason = stop_reason;
+            Run {
+                x: vec![0.0, 0.0],
+                convergence,
+                breakdown_pivot: pivot,
+            }
+        },
+    }
+}
+
+#[test]
+fn a_direct_refusal_must_break_down_at_the_predicted_pivot() {
+    let problem = singular_problem();
+    let breakdown = StopReason::NumericalBreakdown;
+    let honest = assess(&refusing(SolverKind::Direct, breakdown, Some(1)), &problem);
+    assert_eq!(honest.verdict, Verdict::HonestRefusal);
+    assert_eq!(honest.value(Criterion::BreakdownPivot), Some(1.0));
+    for (stop_reason, pivot) in [
+        (breakdown, Some(0)),
+        (breakdown, None),
+        (StopReason::IterationLimit, Some(1)),
+    ] {
+        let assessment = assess(&refusing(SolverKind::Direct, stop_reason, pivot), &problem);
+        assert_eq!(
+            assessment.verdict,
+            Verdict::Wrong,
+            "{stop_reason:?} at {pivot:?}"
+        );
+        assert_eq!(failed(&assessment), vec![Criterion::BreakdownPivot]);
+    }
+    // An iterative solver has no pivot; its refusal is honest.
+    let assessment = assess(&refusing(iterative(), breakdown, None), &problem);
+    assert_eq!(assessment.verdict, Verdict::HonestRefusal);
+    assert!(assessment.checks.is_empty());
+}
+
+#[test]
+#[should_panic(expected = "the right-hand side must have matrix.size() entries")]
+fn a_malformed_problem_is_an_error_not_a_refusal() {
+    let mut problem = small_problem();
+    problem.rhs = vec![1.0];
+    assess(&JacobiPcg::default(), &problem);
 }
 
 // Jacobi-PCG on the G9 patterns -----------------------------------------------------------------

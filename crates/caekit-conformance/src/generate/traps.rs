@@ -185,6 +185,7 @@ impl ScaledHilbert {
             rhs.push(sum as f64);
         }
         Some(Problem {
+            singular_pivot: None,
             name: format!("G8 scaled Hilbert n={n}"),
             matrix: self.matrix.clone(),
             rhs,
@@ -334,6 +335,7 @@ impl TwoByTwo {
         let matrix = self.matrix();
         let rhs = matrix.multiply(&x);
         Problem {
+            singular_pivot: None,
             name: format!("G8 2x2 {self:?}"),
             matrix,
             rhs,

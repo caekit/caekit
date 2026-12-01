@@ -2,7 +2,7 @@
 //! hand in the comment next to it.
 
 use caekit_conformance::criteria::{
-    Criterion, DiagonalBlock, Inertia, LdltFactors, RefinementViolation, THRESH,
+    Criterion, DiagonalBlock, Inertia, LAPACK_EPS, LdltFactors, RefinementViolation, THRESH,
     componentwise_backward_error, componentwise_ratio, forward_error_bound,
     forward_error_estimate_ratio, forward_error_ratio, inertia, iterative_residual_gate,
     normwise_backward_error, reconstruction_ratio, refinement_rule, residual_agreement,
@@ -13,6 +13,8 @@ use caekit_conformance::matrix::SparseMatrix;
 use caekit_numerics::{Convergence, StopReason, norm};
 
 const EPS: f64 = f64::EPSILON;
+/// ε of the LAPACK ratios and guards, `DLAMCH('Epsilon')` = 2⁻⁵³ (`INSTALL/dlamch.f`).
+const U: f64 = LAPACK_EPS;
 
 fn dense(rows: &[&[f64]]) -> SparseMatrix {
     SparseMatrix::from_dense(&rows.iter().map(|row| row.to_vec()).collect::<Vec<_>>())
@@ -35,20 +37,47 @@ fn c1_residual_ratio() {
     let a = diagonal();
     assert_eq!(residual_ratio(&a, &[1.0, 1.0], &[2.0, 4.0]), 0.0);
     // b = [2, 5]: r = [0, 1], ‖r‖₁ = 1, ‖A‖₁ = 4, ‖x‖₁ = 2, so the ratio is
-    // ((1/4)/2)/ε = 2⁻³/2⁻⁵² = 2⁴⁹, exact in binary64.
-    assert_eq!(residual_ratio(&a, &[1.0, 1.0], &[2.0, 5.0]), 2f64.powi(49));
-    // DGET02 returns 1/ε when ‖A‖₁ or ‖x‖₁ is zero, whatever the residual.
-    assert_eq!(
-        residual_ratio(&empty(2), &[1.0, 1.0], &[0.0, 0.0]),
-        1.0 / EPS
-    );
-    assert_eq!(residual_ratio(&a, &[0.0, 0.0], &[0.0, 0.0]), 1.0 / EPS);
-    assert_eq!(residual_ratio(&a, &[0.0, 0.0], &[2.0, 5.0]), 1.0 / EPS);
+    // ((1/4)/2)/ε = 2⁻³/2⁻⁵³ = 2⁵⁰, exact in binary64.
+    assert_eq!(residual_ratio(&a, &[1.0, 1.0], &[2.0, 5.0]), 2f64.powi(50));
+    // DGET02 returns 1/ε when ‖A‖₁ or ‖x‖₁ is zero and the residual is not.
+    assert_eq!(residual_ratio(&empty(2), &[1.0, 1.0], &[1.0, 0.0]), 1.0 / U);
+    assert_eq!(residual_ratio(&a, &[0.0, 0.0], &[2.0, 5.0]), 1.0 / U);
     // A stored 0.0 still has norm 0.
     let zero = SparseMatrix::from_triplets(1, [(0, 0, 0.0)]).expect("in range");
-    assert_eq!(residual_ratio(&zero, &[1.0], &[1.0]), 1.0 / EPS);
+    assert_eq!(residual_ratio(&zero, &[1.0], &[1.0]), 1.0 / U);
     // A NaN norm takes the same branch.
-    assert_eq!(residual_ratio(&a, &[f64::NAN, 1.0], &[2.0, 4.0]), 1.0 / EPS);
+    assert_eq!(residual_ratio(&a, &[f64::NAN, 1.0], &[2.0, 4.0]), 1.0 / U);
+    // An exact answer gives 0 even when it is zero (the CAEKit departure from DGET02), and an
+    // empty system gives 0 as in DGET02.
+    assert_eq!(residual_ratio(&a, &[0.0, 0.0], &[0.0, 0.0]), 0.0);
+    assert_eq!(residual_ratio(&empty(2), &[1.0, 1.0], &[0.0, 0.0]), 0.0);
+    assert_eq!(residual_ratio(&empty(0), &[], &[]), 0.0);
+}
+
+/// `A = [[1, 3], [0, 2]]` has column sums 1, 5 and row sums 4, 2, so ‖A‖₁ = 5 ≠ ‖A‖∞ = 4. C1
+/// must use the 1-norm (DGET02) and C2 the ∞-norm (Rigal and Gaches).
+#[test]
+fn c1_and_c2_use_the_one_and_infinity_norms() {
+    let a = dense(&[&[1.0, 3.0], &[0.0, 2.0]]);
+    assert_eq!(a.norm_one(), 5.0);
+    assert_eq!(a.norm_inf(), 4.0);
+    // x = [1, 1], A x = [4, 2], b = [4, 7]: r = [0, 5], ‖r‖₁ = 5, ‖x‖₁ = 2, so the ratio is
+    // ((5/5)/2)/2⁻⁵³ = 2⁵². With ‖A‖∞ it would be 1.25 · 2⁵².
+    assert_eq!(residual_ratio(&a, &[1.0, 1.0], &[4.0, 7.0]), 2f64.powi(52));
+    // b = [4, 3]: r = [0, 1], η = 1/(‖A‖∞ · 1 + ‖b‖∞) = 1/(4 + 4) = 1/8. With ‖A‖₁ it would be
+    // 1/9.
+    assert_eq!(
+        normwise_backward_error(&a, &[1.0, 1.0], &[4.0, 3.0]),
+        1.0 / 8.0
+    );
+}
+
+/// THRESH is the value Reference-LAPACK ships in `TESTING/dtest.in`, and LAPACK_EPS is its
+/// `DLAMCH('Epsilon')`; pinning both keeps a pass meaning what it means for LAPACK.
+#[test]
+fn the_threshold_and_epsilon_are_lapacks() {
+    assert_eq!(THRESH, 30.0);
+    assert_eq!(LAPACK_EPS, 2f64.powi(-53));
 }
 
 // C2 ------------------------------------------------------------------------------------------
@@ -108,11 +137,11 @@ fn c3_componentwise_backward_error() {
 fn c3_componentwise_backward_error_takes_the_safe1_branch_near_underflow() {
     // A = [1], x = [10⁻³⁰⁰], b = [10⁻³⁰⁰]: r = 0 and the denominator |A||x| + |b| = 2·10⁻³⁰⁰
     // (doubling is exact). The row has one entry, so nz = 2, SAFE1 = 2·f64::MIN_POSITIVE and
-    // SAFE2 = SAFE1/ε = 2⁻⁹⁶⁹ ≈ 2.0·10⁻²⁹², above the denominator. DGERFS then forms
+    // SAFE2 = SAFE1/ε = 2⁻⁹⁶⁸ ≈ 4.0·10⁻²⁹², above the denominator. DGERFS then forms
     // (0 + SAFE1) / (2·10⁻³⁰⁰ + SAFE1), not the plain ratio 0.
     let a = dense(&[&[1.0]]);
     let safe1 = 2.0 * f64::MIN_POSITIVE;
-    assert!(2.0e-300 < safe1 / EPS);
+    assert!(2.0e-300 < safe1 / U);
     let omega = componentwise_backward_error(&a, &[1.0e-300], &[1.0e-300]);
     assert_eq!(omega, safe1 / (2.0e-300 + safe1));
     assert!(omega > 0.0);
@@ -126,18 +155,22 @@ fn c3_componentwise_ratio() {
     let a = diagonal();
     // One entry per row, so nz + 1 = 2; AXBI = min([4, 9]) = 4, above 2·UNFL. The denominator is
     // 2ε + 2·UNFL/4, and UNFL/2 ≈ 1.1·10⁻³⁰⁸ is far below half an ulp of 2ε, so it rounds to
-    // 2ε = 2⁻⁵¹. With ω = 1/9 the ratio is fl(1/9)·2⁵¹, exact because the divisor is a power of
+    // 2ε = 2⁻⁵². With ω = 1/9 the ratio is fl(1/9)·2⁵², exact because the divisor is a power of
     // two.
     let ratio = componentwise_ratio(&a, &[1.0, 1.0], &[2.0, 5.0], 1.0 / 9.0);
-    assert_eq!(ratio, (1.0 / 9.0) * 2f64.powi(51));
+    assert_eq!(ratio, (1.0 / 9.0) * 2f64.powi(52));
     // AXBI = 0 (zero system): max(AXBI, 2·UNFL) = 2·UNFL, so the second term is 1 and the
-    // denominator is 1 + 2ε.
+    // denominator is 1 + 2ε = 1 + 2⁻⁵², exact.
     let ratio = componentwise_ratio(&a, &[0.0, 0.0], &[0.0, 0.0], 0.5);
-    assert_eq!(ratio, 0.5 / (1.0 + 2.0 * EPS));
+    assert_eq!(ratio, 0.5 / (1.0 + 2.0 * U));
     // nz is the longest row: a 2 × 2 full matrix has nz + 1 = 3.
     let full = dense(&[&[2.0, 1.0], &[1.0, 2.0]]);
-    let ratio = componentwise_ratio(&full, &[1.0, 1.0], &[3.0, 3.0], 3.0 * EPS);
+    let ratio = componentwise_ratio(&full, &[1.0, 1.0], &[3.0, 3.0], 3.0 * U);
     assert_eq!(ratio, 1.0);
+    // The same ω gives 3/2 on a matrix whose longest row has one entry: nz comes from the
+    // matrix, not from n (the CAEKit adaptation of DGET07's N + 1).
+    let ratio = componentwise_ratio(&a, &[1.0, 1.0], &[2.0, 4.0], 3.0 * U);
+    assert_eq!(ratio, 1.5);
 }
 
 // C4 ------------------------------------------------------------------------------------------
@@ -204,9 +237,9 @@ fn c4_reconstruction_ratio_detects_a_perturbed_factor() {
     let (t, factors) = laplacian_factors(n, delta);
     let ratio = reconstruction_ratio(&t, &factors).expect("well-formed factors");
     // l₂₁ = −1/2 + δ and d₁ = 2, so entry (2, 1) of L D Lᵀ is −1 + 2δ: column 1 of the
-    // difference has at least 2δ, and the ratio is at least 2δ/(4nε) = δ/(2nε) ≈ 4.5·10¹⁰. The
+    // difference has at least 2δ, and the ratio is at least 2δ/(4nε) = δ/(2nε) ≈ 9.0·10¹⁰. The
     // factor 0.999 absorbs the relative rounding of order 10⁻¹³ in forming 2δ.
-    let lower_bound = delta / (2.0 * n as f64 * EPS);
+    let lower_bound = delta / (2.0 * n as f64 * U);
     assert!(
         ratio >= 0.999 * lower_bound,
         "C4 ratio {ratio:e} below {lower_bound:e}"
@@ -248,9 +281,35 @@ fn c4_reconstruction_ratio_rejects_malformed_factors() {
         reconstruction_ratio(&t, &bad).is_none(),
         "blocks too narrow"
     );
-    let mut bad = good;
+    let mut bad = good.clone();
     bad.blocks.push(DiagonalBlock::Two([1.0, 0.0, 1.0]));
     assert!(reconstruction_ratio(&t, &bad).is_none(), "blocks too wide");
+    // Factors that are not finite are malformed; a NaN must never vanish from the column sums.
+    let mut bad = good.clone();
+    bad.lower = SparseMatrix::from_triplets(4, [(1, 0, f64::NAN)]).expect("in range");
+    assert!(reconstruction_ratio(&t, &bad).is_none(), "NaN in L");
+    let mut bad = good.clone();
+    bad.blocks[2] = DiagonalBlock::One(f64::NAN);
+    assert!(
+        reconstruction_ratio(&t, &bad).is_none(),
+        "NaN in a 1 × 1 block"
+    );
+    let mut bad = good.clone();
+    bad.blocks = vec![
+        DiagonalBlock::Two([2.0, f64::INFINITY, 1.5]),
+        DiagonalBlock::One(1.0),
+        DiagonalBlock::One(1.0),
+    ];
+    assert!(
+        reconstruction_ratio(&t, &bad).is_none(),
+        "∞ in a 2 × 2 block"
+    );
+    // A NaN in A gives a NaN ratio, which fails `< THRESH`.
+    let mut triplets: Vec<_> = t.entries().collect();
+    triplets[0].2 = f64::NAN;
+    let nan_a = SparseMatrix::from_triplets(4, triplets).expect("in range");
+    let ratio = reconstruction_ratio(&nan_a, &good).expect("well-formed factors");
+    assert!(ratio.is_nan(), "{ratio}");
 }
 
 /// `A = L D Lᵀ` with a 2 × 2 block: L has rows e₁, e₂ and (a, b, 1) with a = 1, b = 2, and
@@ -301,7 +360,7 @@ fn c4_reconstruction_ratio_with_a_two_by_two_block_and_a_permutation() {
     assert_eq!(reconstruction_ratio(&empty(2), &zero), Some(0.0));
     let mut nonzero = zero;
     nonzero.blocks[1] = DiagonalBlock::One(1.0);
-    assert_eq!(reconstruction_ratio(&empty(2), &nonzero), Some(1.0 / EPS));
+    assert_eq!(reconstruction_ratio(&empty(2), &nonzero), Some(1.0 / U));
 }
 
 // C5 ------------------------------------------------------------------------------------------
@@ -309,23 +368,23 @@ fn c4_reconstruction_ratio_with_a_two_by_two_block_and_a_permutation() {
 #[test]
 fn c5_forward_error_ratio() {
     // x* = [1, 2], x = [1, 2 + 2⁻²⁰]: ‖x − x*‖∞ = 2⁻²⁰, ‖x*‖∞ = 2; with RCOND = 1/2 the ratio
-    // is (2⁻²⁰/2)·(1/2) = 2⁻²², below 1/ε, so DGET04 divides by ε: 2⁻²²/2⁻⁵² = 2³⁰.
+    // is (2⁻²⁰/2)·(1/2) = 2⁻²², below 1/ε, so DGET04 divides by ε: 2⁻²²/2⁻⁵³ = 2³¹.
     let x_exact = [1.0, 2.0];
     let x = [1.0, 2.0 + 2f64.powi(-20)];
-    assert_eq!(forward_error_ratio(&x, &x_exact, 0.5), 2f64.powi(30));
+    assert_eq!(forward_error_ratio(&x, &x_exact, 0.5), 2f64.powi(31));
     assert_eq!(forward_error_ratio(&x_exact, &x_exact, 0.5), 0.0);
     // A negative RCOND is invalid: 1/ε.
-    assert_eq!(forward_error_ratio(&x, &x_exact, -1.0), 1.0 / EPS);
+    assert_eq!(forward_error_ratio(&x, &x_exact, -1.0), 1.0 / U);
     // RCOND = 0 gives 0, as in DGET04.
     assert_eq!(forward_error_ratio(&x, &x_exact, 0.0), 0.0);
     // A zero x*: 0 when x is zero too, 1/ε otherwise.
     assert_eq!(forward_error_ratio(&[0.0, 0.0], &[0.0, 0.0], 0.5), 0.0);
     assert_eq!(
         forward_error_ratio(&[0.0, 1e-300], &[0.0, 0.0], 0.5),
-        1.0 / EPS
+        1.0 / U
     );
     // x* = [1], x = [2⁶⁰]: ‖x − x*‖∞ = fl(2⁶⁰ − 1) = 2⁶⁰ and, with RCOND = 1, the ratio 2⁶⁰
-    // times ε is 2⁸ ≥ 1, so DGET04 does not divide by ε and returns 2⁶⁰.
+    // times ε is 2⁷ ≥ 1, so DGET04 does not divide by ε and returns 2⁶⁰.
     assert_eq!(
         forward_error_ratio(&[2f64.powi(60)], &[1.0], 1.0),
         2f64.powi(60)
@@ -346,6 +405,43 @@ fn c5_forward_error_bound_of_iterative_solvers() {
     // An understated ‖A⁻¹‖∞ = 0.4 gives a bound of about 0.4 < 0.5: the check fails.
     let check = forward_error_bound(&a, &[1.5, 1.0], &b, &[1.0, 1.0], 0.4, false);
     assert!(!check.holds, "{check:?}");
+    // The exact limits. Rounding bounds of b − A x for x = [1.5, 1]: 3ε·(2 + 3) = 15ε and
+    // 3ε·(4 + 4) = 24ε, so ‖·‖∞ = 24ε (the underflow term 2·2⁻¹⁰⁷⁴ vanishes in the sum). Those of
+    // A x* alone: 3ε·2 and 3ε·4, ‖·‖∞ = 12ε. The limit is ‖A⁻¹‖∞ (1 + 24ε [+ 12ε]) (1 + 16ε).
+    let limit = forward_error_bound(&a, &[1.5, 1.0], &b, &[1.0, 1.0], 0.5, false).limit;
+    assert_eq!(limit, 0.5 * (1.0 + 24.0 * EPS) * (1.0 + 16.0 * EPS));
+    let limit = forward_error_bound(&a, &[1.5, 1.0], &b, &[1.0, 1.0], 0.5, true).limit;
+    assert_eq!(
+        limit,
+        0.5 * (1.0 + 24.0 * EPS + 12.0 * EPS) * (1.0 + 16.0 * EPS)
+    );
+    // Just below the true ‖A⁻¹‖∞ the bound no longer covers the error 0.5.
+    let check = forward_error_bound(
+        &a,
+        &[1.5, 1.0],
+        &b,
+        &[1.0, 1.0],
+        0.5 * (1.0 - 64.0 * EPS),
+        false,
+    );
+    assert!(!check.holds, "{check:?}");
+}
+
+#[test]
+fn c5_forward_error_bound_holds_through_gradual_underflow() {
+    // A = [fl(1/3)·2⁻¹⁰⁰⁰], x* = 1.2345678901234567·2⁻⁶⁰, b = fl(A x*) ≈ 3.3·10⁻³²⁰ is subnormal,
+    // so b carries an absolute rounding error no relative bound covers. The exact solution of
+    // the stored system, b/a, differs from x* by a relative 5.7·10⁻⁵; the bound must still
+    // cover it through its underflow term.
+    let a_value = (1.0 / 3.0) * 2f64.powi(-1000);
+    let x_exact = 1.234_567_890_123_456_7 * 2f64.powi(-60);
+    let a = dense(&[&[a_value]]);
+    let b = [a_value * x_exact];
+    assert!(b[0] < f64::MIN_POSITIVE && b[0] > 0.0, "b is subnormal");
+    let x = [b[0] / a_value];
+    let check = forward_error_bound(&a, &x, &b, &[x_exact], 1.0 / a_value, true);
+    assert!(check.holds, "{check:?}");
+    assert!(check.value > 0.0, "the answer differs from x*");
 }
 
 // C6 ------------------------------------------------------------------------------------------
@@ -361,11 +457,20 @@ fn counts(positive: usize, negative: usize, zero: usize) -> Inertia {
 #[test]
 fn c6_inertia_of_one_by_one_blocks() {
     use DiagonalBlock::One;
-    assert_eq!(inertia(&[]), counts(0, 0, 0));
+    assert_eq!(inertia(&[]), Some(counts(0, 0, 0)));
     assert_eq!(
         inertia(&[One(3.0), One(-1.0), One(0.0), One(-0.0), One(1e-300)]),
-        counts(2, 1, 2)
+        Some(counts(2, 1, 2))
     );
+    // A pivot that is not finite is a malformed factor, not a zero eigenvalue.
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(inertia(&[One(1.0), One(bad)]), None, "{bad}");
+        assert_eq!(
+            inertia(&[DiagonalBlock::Two([1.0, bad, 1.0])]),
+            None,
+            "{bad}"
+        );
+    }
 }
 
 #[test]
@@ -387,12 +492,34 @@ fn c6_inertia_of_two_by_two_blocks_in_every_determinant_case() {
         ([0.0, 0.0, 0.0], counts(0, 0, 2)),
     ];
     for (block, expected) in cases {
-        assert_eq!(inertia(&[Two(block)]), expected, "{block:?}");
+        assert_eq!(inertia(&[Two(block)]), Some(expected), "{block:?}");
+    }
+    // Blocks whose rounded determinant has the wrong sign or under- or overflows; the sign is
+    // decided exactly.
+    let third = 1.0 / 3.0;
+    let exact_cases = [
+        // det = 3 fl(1/3) − 1 = −2⁻⁵⁴ exactly (fl(1/3) = (2⁵⁴ − 1)/(3 · 2⁵⁴)), but the rounded
+        // product 3 · fl(1/3) is 1, so the rounded determinant is 0: one of each sign.
+        ([3.0, 1.0, third], counts(1, 1, 0)),
+        // det = 2⁻⁵⁴ > 0 for b² = fl(1/3) · 3 − 2⁻⁵⁴ … mirrored: c a − b² with a = fl(1/3), c = 3,
+        // b = 1 is the same −2⁻⁵⁴.
+        ([third, 1.0, 3.0], counts(1, 1, 0)),
+        // A diagonal block whose product underflows to 0: two positive eigenvalues.
+        ([1e-200, 0.0, 1e-200], counts(2, 0, 0)),
+        // det = 2e400 − 1e400 > 0 although both products overflow: two positive eigenvalues.
+        ([2e200, 1e200, 1e200], counts(2, 0, 0)),
+        // det = 1e400 − 4e400 < 0 with overflowing products: one of each sign.
+        ([1e200, 2e200, 1e200], counts(1, 1, 0)),
+        // det = 1e-400 − 1e-400 = 0 exactly with underflowing products: 0 and a positive one.
+        ([1e-200, 1e-200, 1e-200], counts(1, 0, 1)),
+    ];
+    for (block, expected) in exact_cases {
+        assert_eq!(inertia(&[Two(block)]), Some(expected), "{block:?}");
     }
     // Blocks add up: the factors of `block_factors` give (1, 2, 0), consistent with
     // det A = 1 > 0 (an even number of negative eigenvalues).
     let (_, factors) = block_factors();
-    assert_eq!(inertia(&factors.blocks), counts(1, 2, 0));
+    assert_eq!(inertia(&factors.blocks), Some(counts(1, 2, 0)));
 }
 
 // C9 ------------------------------------------------------------------------------------------
@@ -414,10 +541,10 @@ fn c9_forward_error_estimate_ratio() {
     // A bound below the error gives 1/ε.
     assert_eq!(
         forward_error_estimate_ratio(&x, &x_exact, 2f64.powi(-22)),
-        1.0 / EPS
+        1.0 / U
     );
     // x = 0: ‖x‖∞ is raised to UNFL, and the error 2 exceeds UNFL/UNFL = 1: 1/ε.
-    assert_eq!(forward_error_estimate_ratio(&[0.0], &[2.0], 1.0), 1.0 / EPS);
+    assert_eq!(forward_error_estimate_ratio(&[0.0], &[2.0], 1.0), 1.0 / U);
     // An exact x gives 0 for any positive FERR.
     assert_eq!(forward_error_estimate_ratio(&x, &x, 1e-300), 0.0);
 }
@@ -437,6 +564,13 @@ fn c10_refinement_rule_accepts_the_dgerfs_stops() {
     assert_eq!(refinement_rule(&[1e-3, 4e-4, 5e-4], 1), Ok(()));
     // A tie: the first smallest is returned.
     assert_eq!(refinement_rule(&[0.1, 0.04, 0.04], 1), Ok(()));
+    // Exact halving continues (DGERFS tests 2·BERR .LE. LSTRES): 0.25 halves 0.5, and 10⁻¹⁷
+    // then stops below ε.
+    assert_eq!(refinement_rule(&[0.5, 0.25, 1e-17], 2), Ok(()));
+    // ε is DLAMCH('Epsilon') = 2⁻⁵³: ω = 1.5·10⁻¹⁶ lies in (2⁻⁵³, 2⁻⁵²], so DGERFS takes another
+    // step, and ω = 2⁻⁵³ exactly stops.
+    assert_eq!(refinement_rule(&[1e-10, 1.5e-16, 1e-17], 2), Ok(()));
+    assert_eq!(refinement_rule(&[1e-10, U], 1), Ok(()));
 }
 
 #[test]
@@ -457,6 +591,9 @@ fn c10_refinement_rule_reports_each_violation() {
     assert_eq!(refinement_rule(&[0.1], 0), Err(StoppedEarly));
     // ω₁ = 0.01: 0.02 ≤ 0.1, so a second step was due.
     assert_eq!(refinement_rule(&[0.1, 0.01], 1), Err(StoppedEarly));
+    // Exact halving and ω just above 2⁻⁵³ both require another step.
+    assert_eq!(refinement_rule(&[0.5, 0.25], 1), Err(StoppedEarly));
+    assert_eq!(refinement_rule(&[1e-10, 1.5e-16], 1), Err(StoppedEarly));
     // The last iterate of a valid history is not the best one.
     assert_eq!(refinement_rule(&[1e-3, 4e-4, 5e-4], 2), Err(NotTheBest));
     assert_eq!(refinement_rule(&[0.1, 0.04, 0.04], 2), Err(NotTheBest));
@@ -497,6 +634,26 @@ fn c12_residual_agreement() {
 }
 
 #[test]
+fn the_ratio_checks_are_strict_and_the_bound_checks_inclusive() {
+    use caekit_conformance::criteria::Check;
+    // THRESH and C9 fail at equality, as LAPACK's drivers flag RESULT ≥ THRESH.
+    assert!(!Check::below(Criterion::ResidualRatio, THRESH, THRESH).holds);
+    assert!(Check::below(Criterion::ResidualRatio, 29.999_999_999_999_996, THRESH).holds);
+    // C9: an error equal to FERR gives exactly 1, which fails the strict rule (x = [2],
+    // x* = [2 + 2⁻²⁰], relative error 2⁻²¹, as in the C9 test).
+    let x = [2.0];
+    let x_exact = [2.0 + 2f64.powi(-20)];
+    let equal = forward_error_estimate_ratio(&x, &x_exact, 2f64.powi(-21));
+    assert_eq!(equal, 1.0);
+    assert!(!Check::below(Criterion::ForwardErrorEstimate, equal, 1.0).holds);
+    // Bounds hold at equality, and a NaN never holds a gated check.
+    assert!(Check::at_most(Criterion::ResidualThreshold, 1.0, 1.0).holds);
+    assert!(!Check::at_most(Criterion::ResidualThreshold, f64::NAN, 1.0).holds);
+    assert!(!Check::below(Criterion::ResidualRatio, f64::NAN, THRESH).holds);
+    assert!(Check::reported(Criterion::NormwiseBackwardError, f64::NAN).holds);
+}
+
+#[test]
 fn iterative_residual_threshold_and_gate() {
     // ‖[3, 4]‖₂ = 5: max(0, 0.1·5) = 0.5 and max(1, 0.5) = 1.
     assert_eq!(residual_threshold(&[3.0, 4.0], 0.1, 0.0), 0.5);
@@ -509,6 +666,14 @@ fn iterative_residual_threshold_and_gate() {
     assert!(check.holds, "{check:?}");
     assert_eq!(check.value, 1.0);
     assert!(!iterative_residual_gate(&a, &[1.5, 1.0], &b, 0.5).holds);
+    // Near the limit: rounding bounds [15ε, 24ε] (x = [1.5, 1], k = 1), so the limit is
+    // t + 2‖[15ε, 24ε]‖₂ + 2nε·1 = t + (2√801 + 4)ε ≈ t + 60.6ε. A threshold 1 − 64ε fails the
+    // residual 1, one of 1 − 56ε passes it.
+    let slack = 2.0 * norm(&[15.0 * EPS, 24.0 * EPS]) + 4.0 * EPS;
+    let check = iterative_residual_gate(&a, &[1.5, 1.0], &b, 1.0 - 64.0 * EPS);
+    assert_eq!(check.limit, (1.0 - 64.0 * EPS) + slack);
+    assert!(!check.holds, "{check:?}");
+    assert!(iterative_residual_gate(&a, &[1.5, 1.0], &b, 1.0 - 56.0 * EPS).holds);
 }
 
 // C11 -----------------------------------------------------------------------------------------

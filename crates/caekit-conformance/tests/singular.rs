@@ -302,11 +302,10 @@ fn empty_row_and_column_is_refused() {
             None,
             "n={n}: the base is nonsingular"
         );
-        assert_refused_at_iteration_zero(&consistent(
-            format!("G7 n={n} empty row {index}"),
-            a,
-            false,
-        ));
+        let mut problem = consistent(format!("G7 n={n} empty row {index}"), a, false);
+        // The C8 pivot a direct solver must report; the conjugate gradient has none.
+        problem.singular_pivot = Some(index);
+        assert_refused_at_iteration_zero(&problem);
         assert!(empty_row_and_column(&base, n).is_none());
     }
 }
@@ -341,6 +340,7 @@ fn zeroed_columns_are_refused() {
             assert_eq!(a.zero_entries(), zeroed_entries, "n={n} {which:?}");
             assert_eq!(first_zero_pivot(&a), Some(first), "n={n} {which:?}");
             let problem = Problem {
+                singular_pivot: Some(first),
                 name: format!("G7 n={n} zeroed {which:?}"),
                 rhs: base.multiply(&vec![1.0; n]),
                 matrix: a,

@@ -6,9 +6,13 @@ use sha2::{Digest, Sha256};
 
 /// Incremental SHA-256 over typed values, in a fixed little-endian encoding.
 ///
-/// Every value is written with its length or a presence flag first, so two different
-/// sequences of values never give the same byte stream. Floating-point values enter as their
-/// IEEE 754 bit patterns, so 0.0 and −0.0 differ and every NaN payload counts.
+/// Text and slices are preceded by their length and optional values by a presence byte; counts
+/// and values are written as 8 bytes with no tag. The encoding is therefore unambiguous only for
+/// a fixed order of field kinds, which each digest fixes and names with its versioned domain tag,
+/// as [`run_digest`] does: calls of different kinds can write the same bytes, for example
+/// `count(0x3ff0_0000_0000_0000)` and `value(1.0)`, or `text("")` and `values(&[])`.
+/// Floating-point values enter as their IEEE 754 bit patterns, so 0.0 and −0.0 differ and every
+/// NaN payload counts.
 pub struct RunDigest {
     hasher: Sha256,
 }

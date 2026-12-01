@@ -135,6 +135,7 @@ impl Pattern {
         let x = integer_field(self.matrix.size());
         let rhs = self.matrix.multiply(&x);
         Problem {
+            singular_pivot: None,
             name: self.name.clone(),
             matrix: self.matrix.clone(),
             rhs,

@@ -134,6 +134,7 @@ fn build(divisions: usize, duplicate: bool) -> Option<Kkt> {
     });
     Some(Kkt {
         problem: Problem {
+            singular_pivot: None,
             name,
             matrix,
             rhs,

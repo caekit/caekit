@@ -600,6 +600,7 @@ fn scaling_pair() -> (Problem, Problem, Vec<f64>) {
         .collect();
     let scaled = power_of_two_scaling(&matrix, &exponents).expect("exact scaling");
     let base = Problem {
+        singular_pivot: None,
         name: "G8 SAS base, G1 Kuhn k=4".to_owned(),
         matrix,
         rhs: rhs.clone(),
@@ -611,6 +612,7 @@ fn scaling_pair() -> (Problem, Problem, Vec<f64>) {
         }),
     };
     let scaled = Problem {
+        singular_pivot: None,
         name: "G8 SAS scaled, G1 Kuhn k=4".to_owned(),
         matrix: scaled,
         rhs: rhs.iter().zip(&factors).map(|(b, s)| b * s).collect(),

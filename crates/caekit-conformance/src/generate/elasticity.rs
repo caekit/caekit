@@ -428,6 +428,7 @@ impl DirichletCube {
         let x: Vec<f64> = (0..n).map(|r| ((7 * r) % 11) as f64 - 5.0).collect();
         let rhs = self.matrix.multiply(&x);
         Problem {
+            singular_pivot: None,
             name: format!("G4 elasticity Kuhn k={} manufactured", self.divisions),
             matrix: self.matrix.clone(),
             rhs,
@@ -458,6 +459,7 @@ impl DirichletCube {
         let load = body_force_load(&self.mesh, force)
             .expect("the Kuhn cube passed the mesh check in DirichletCube::new");
         Problem {
+            singular_pivot: None,
             name: format!("G4 elasticity Kuhn k={} {name}", self.divisions),
             matrix: self.matrix.clone(),
             rhs: self.rhs(&prescribed, &load),

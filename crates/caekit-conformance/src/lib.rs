@@ -3,7 +3,9 @@
 //! Every run of a solver on a suite problem has one of three outcomes: a verified answer, an
 //! honest refusal, or a wrong answer, which always fails. The harness ([`harness::assess`])
 //! recomputes every criterion from the original, unpermuted matrix, right-hand side and
-//! solution, so a solver cannot pass on its own claims.
+//! solution, and gates iterative answers at its own required tolerance, so a solver cannot pass
+//! on its own residuals or tolerances. Only its kind, direct or iterative, is declared by the
+//! solver; it decides which gates apply.
 //!
 //! - [`matrix`]: the harness's own copy of a suite matrix.
 //! - [`criteria`]: the acceptance criteria C1 to C10 and C12.

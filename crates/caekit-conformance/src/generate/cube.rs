@@ -355,6 +355,7 @@ impl CubeLaplacian {
             .collect();
         let rhs = self.matrix.multiply(&x);
         Problem {
+            singular_pivot: None,
             name: format!("{} manufactured", self.name()),
             matrix: self.matrix.clone(),
             rhs,
@@ -400,6 +401,7 @@ impl CubeLaplacian {
             })
             .collect();
         Problem {
+            singular_pivot: None,
             name: format!("{} affine patch", self.name()),
             matrix: self.matrix.clone(),
             rhs,

@@ -133,6 +133,7 @@ fn one_dimensional_conjugate_gradient_refuses_at_the_iteration_limit() {
     let system = convection_diffusion_1d(cells, 1.0, velocity, 0.0, 1.0).expect("valid 1D inputs");
     assert!(!system.matrix.is_symmetric());
     let problem = Problem {
+        singular_pivot: None,
         name: "G6 1D convection-diffusion n=50 Pe=1/2".to_owned(),
         matrix: system.matrix,
         rhs: system.rhs,
@@ -339,6 +340,7 @@ fn cube_conjugate_gradient_verifies_or_refuses() {
         let x: Vec<f64> = (0..system.matrix.size()).map(|i| (i % 3) as f64).collect();
         let rhs = system.matrix.multiply(&x);
         let problem = Problem {
+            singular_pivot: None,
             name: format!("G6 cube k=4 s={scale}"),
             matrix: system.matrix,
             rhs,
