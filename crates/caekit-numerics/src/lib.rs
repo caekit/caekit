@@ -236,14 +236,19 @@ impl CsrMatrix {
 
     /// Conservative binary64 rounding scale for computing b - A*x row by row.
     fn residual_roundoff_l2(&self, x: &[f64], rhs: &[f64]) -> f64 {
-        rhs.iter().enumerate().fold(0.0_f64, |bound, (row, b)| {
-            let indices = self.offsets[row]..self.offsets[row + 1];
-            let operations = 2.0 * indices.len() as f64 + 1.0;
-            let scale = indices.fold(b.abs(), |sum, i| {
-                sum + (self.entries[i] * x[self.columns[i]]).abs()
-            });
-            bound.hypot(operations * f64::EPSILON * scale)
-        })
+        let bounds: Vec<f64> = rhs
+            .iter()
+            .enumerate()
+            .map(|(row, b)| {
+                let indices = self.offsets[row]..self.offsets[row + 1];
+                let operations = 2.0 * indices.len() as f64 + 1.0;
+                let scale = indices.fold(b.abs(), |sum, i| {
+                    sum + (self.entries[i] * x[self.columns[i]]).abs()
+                });
+                operations * f64::EPSILON * scale
+            })
+            .collect();
+        norm(&bounds)
     }
 }
 
@@ -253,10 +258,39 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 
 /// Returns the Euclidean norm of `values`, which is zero for an empty slice.
 ///
-/// The norm is accumulated with `f64::hypot` instead of summing squares, which avoids overflow and
-/// underflow of the squared entries.
+/// The result is `+∞` when an entry is infinite, otherwise NaN when an entry is NaN. Finite
+/// entries are divided by the power of two `s` at or below their largest magnitude, their squares
+/// are summed in index order starting from 0.0, and the norm is `s · √sum`. Division by a power of
+/// two is exact, and the sum and the square root are correctly rounded IEEE 754 operations, so
+/// the result is bitwise identical on every platform; `f64::hypot` is not, and differs in the
+/// last bit between the native libm and wasi-libc. The scaling keeps the squares in range, so the
+/// norm overflows only when it exceeds `f64::MAX`. Each square and each addition rounds once and
+/// the square root halves the relative error of the sum, so the relative error is at most about
+/// `(n/4 + 1/2) ε` for n entries.
 pub fn norm(values: &[f64]) -> f64 {
-    values.iter().fold(0.0_f64, |norm, x| norm.hypot(*x))
+    let mut largest = 0.0_f64;
+    let mut nan = false;
+    for value in values {
+        if value.is_infinite() {
+            return f64::INFINITY;
+        }
+        nan |= value.is_nan();
+        largest = largest.max(value.abs());
+    }
+    if nan {
+        return f64::NAN;
+    }
+    if largest == 0.0 {
+        return 0.0;
+    }
+    // The largest power of two at or below `largest`; for a subnormal `largest`, 2^-1022, which
+    // still scales it exactly into the normal range.
+    let scale = f64::from_bits(largest.to_bits() & 0x7ff0_0000_0000_0000).max(f64::MIN_POSITIVE);
+    let sum = values.iter().fold(0.0_f64, |sum, value| {
+        let scaled = value / scale;
+        sum + scaled * scaled
+    });
+    scale * sum.sqrt()
 }
 
 fn pcg(
@@ -492,6 +526,30 @@ impl ConstrainedSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn norm_is_exact_where_it_can_be_and_never_overflows_early() {
+        assert_eq!(norm(&[]), 0.0);
+        assert_eq!(norm(&[0.0, -0.0]), 0.0);
+        // 3-4-5 and its scaled copies are exact: the scaling by a power of two is exact.
+        assert_eq!(norm(&[3.0, -4.0]), 5.0);
+        assert_eq!(norm(&[3.0e300, 4.0e300]), 5.0e300);
+        assert_eq!(
+            norm(&[3.0 * f64::MIN_POSITIVE, 4.0 * f64::MIN_POSITIVE]),
+            5.0 * f64::MIN_POSITIVE
+        );
+        // Subnormal entries: 3 and 4 times the smallest subnormal give 5 times it.
+        let tiny = f64::from_bits(1);
+        assert_eq!(norm(&[3.0 * tiny, 4.0 * tiny]), 5.0 * tiny);
+        // The squares of these entries overflow, the norm does not.
+        assert_eq!(
+            norm(&[f64::MAX / 2.0, f64::MAX / 2.0]),
+            (f64::MAX / 2.0) * 2f64.sqrt()
+        );
+        assert_eq!(norm(&[f64::MAX, f64::MAX]), f64::INFINITY);
+        assert_eq!(norm(&[f64::NAN, f64::INFINITY]), f64::INFINITY);
+        assert!(norm(&[1.0, f64::NAN]).is_nan());
+    }
 
     #[test]
     fn assembly_keeps_positions_that_accumulate_to_zero() {

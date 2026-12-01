@@ -456,7 +456,10 @@ fn element(p: [[f64; 3]; 4]) -> Option<(Tet, f64, f64, f64)> {
     }
     let squared_edges: f64 = lengths
         .into_iter()
-        .map(|length| (length / longest).powi(2))
+        .map(|length| {
+            let ratio = length / longest;
+            ratio * ratio
+        })
         .sum();
     let quality = (12.0 * (determinant / 2.0).powf(2.0 / 3.0) / squared_edges).min(1.0);
     let centroid = std::array::from_fn(|i| p.iter().map(|point| point[i] * 0.25).sum());
@@ -493,6 +496,23 @@ fn face_geometry(
     Some((area, outward, normal_points_in))
 }
 
-fn length(v: [f64; 3]) -> f64 {
-    v.into_iter().fold(0.0_f64, f64::hypot)
+/// Euclidean length by the platform-independent method of `caekit_numerics::norm`, which this
+/// crate does not depend on: scaling by the power of two at or below the largest magnitude is
+/// exact, and the squares, sum and square root are correctly rounded, so every platform gives the
+/// same bits. `f64::hypot` does not (its last bit differs between the native libm and
+/// wasi-libc), and the length scales every element volume and gradient.
+pub(crate) fn length(v: [f64; 3]) -> f64 {
+    if v.iter().any(|x| x.is_infinite()) {
+        return f64::INFINITY;
+    }
+    let largest = v.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    if v.iter().any(|x| x.is_nan()) {
+        return f64::NAN;
+    }
+    if largest == 0.0 {
+        return 0.0;
+    }
+    let scale = f64::from_bits(largest.to_bits() & 0x7ff0_0000_0000_0000).max(f64::MIN_POSITIVE);
+    let [x, y, z] = v.map(|x| x / scale);
+    scale * (x * x + y * y + z * z).sqrt()
 }

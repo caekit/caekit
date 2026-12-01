@@ -72,6 +72,16 @@ content is `doctests.rs`, which compiles the Rust examples of the Markdown pages
   environment or random numbers, so they build for `wasm32-unknown-unknown` and give the
   same result on every platform. Ordered collections (`BTreeMap`) keep assembly and
   serialization deterministic. File and process handling belongs to the surfaces.
+- **Results use correctly rounded operations.** IEEE 754 fixes the bits of `+`, `−`, `×`,
+  `÷` and `sqrt`, but Rust leaves `f64::hypot`, `powi`, `powf` and the transcendental
+  functions to the platform's libm. `caekit_numerics::norm` and the edge lengths of
+  `caekit-mesh` therefore scale by a power of two and take a square root instead of folding
+  with `hypot`. With `hypot`, six of the seven reference reports differed in their last bits
+  between the native and the WASI build, including a balance and the cell index of the mesh
+  quality. Without it, all seven are bitwise identical apart from the `execution` record
+  (both debug builds on x86_64 Linux with rustc 1.97.0, the WASI one run by Node.js, compared with
+  `caekit run` on every file in `examples/`). The mesh quality metric still uses `powf`,
+  which the open decision on [deterministic math](ROADMAP.md#open-decisions) covers.
 - **Surfaces translate.** The command-line tool and the bindings convert between their
   host and the two JSON documents and map errors. They contain no physics and no numerics.
 - **Validation comes before assembly.** A solver may rely on what `validate` established,
