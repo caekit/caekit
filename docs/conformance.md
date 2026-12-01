@@ -1,8 +1,13 @@
-# Core conformance suite (proposal)
+# Core conformance suite
 
-> **Status: proposal, not accepted.** No test of this suite exists yet. The maintainer
-> decides the items in [section 5](#5-decisions-for-the-maintainer) before any test is
-> written; [Next steps](#next-steps) gives the order of work after that. The suite serves
+> **Status: accepted; the generated tier is implemented for the conjugate gradient.** The
+> maintainer took the decisions of [section 5](#5-decisions) on 30 November 2026, each as
+> recommended, and they are recorded in
+> [ROADMAP.md, Decisions taken](ROADMAP.md#decisions-taken). The crate
+> `crates/caekit-conformance` holds the criteria, the harness and the generated families
+> G1 to G9, and its tests judge the Jacobi-preconditioned conjugate gradient natively and
+> under WASI ([section 3](#3-what-jacobi-pcg-does-today)). The collection matrices and the
+> rows of the direct solver are still to come ([Next steps](#next-steps)). The suite serves
 > Phase 1 of the [roadmap](ROADMAP.md#phase-1-architecture-numerics-elements-and-interop):
 > it fixes, test-first, what the core layer (sparse linear solvers, FE discretization,
 > mesh handling) must always satisfy, so that the in-house direct solver is developed to
@@ -10,21 +15,27 @@
 
 **Where this page comes from.** A research run of 30 November 2026 merged five surveys
 (solver acceptance criteria, matrix collections, FE benchmarks, generated problems, fit
-with the codebase), each checked by an independent fact-checker. Refuted claims were
-dropped and every correction was applied.
+with the codebase), each checked by an independent fact-checker. The suite was then
+implemented, and its tests re-measured the research run's figures; where a figure was
+wrong, this page now gives the measured one.
 
 **How far its evidence goes.** AGENTS.md section 4 asks that every number be measured or
-derived, with the command that reproduces it. This page does not meet that yet:
+derived, with the command that reproduces it. Each figure carries a mark:
 
-- **[V]**: a survey or fact-check opened the source during the run (GitHub mirrors,
-  crates.io or repository files).
+- **[T]**: asserted by a committed test of `crates/caekit-conformance`, derived in the
+  rustdoc or comment next to the assertion. The command is
+  `cargo test --locked -p caekit-conformance --test <file>`, with the file named in the
+  row; the local tier adds `--release` and `-- --ignored`. A figure marked **[T, read]**
+  was read from a temporary print of that test and is gated there by a bound, not asserted
+  exactly.
+- **[V]**: a survey or fact-check opened the source (GitHub mirrors, crates.io or repository
+  files). The LAPACK routines behind the criteria were opened again for the implementation.
 - **[S]**: the bibliographic data comes from a search listing only.
 - **[M]**: from memory.
-- **[D]**: derived, or measured during the run with temporary scripts (numpy/scipy 1.18.1
-  or a Rust probe; Intel Xeon 2.10 GHz VM, 4 logical CPUs, Ubuntu 24.04.5, rustc 1.97.0,
-  Node 22.23.5; single runs). Those scripts are not in the repository. A **[D]** figure
-  becomes evidence only when the suite re-measures it with a committed command, and until
-  then it must not be quoted elsewhere as measured.
+- **[D]**: measured during the research run with temporary scripts that are not in the
+  repository (numpy/scipy 1.18.1 or a Rust probe; Intel Xeon 2.10 GHz VM, 4 logical CPUs,
+  Ubuntu 24.04.5, rustc 1.97.0; single runs). Not yet re-measured; it must not be quoted
+  elsewhere as measured.
 - The netlib, NIST, ACM, SIAM, sparse.tamu.edu, nafems.org and vendor hosts could not be
   reached from the research environment, so nothing on them was opened.
 
@@ -35,49 +46,66 @@ Each run of a solver on a suite problem has exactly one of three outcomes:
 | Outcome | Condition | Verdict |
 |---|---|---|
 | Verified answer | `stop_reason == Converged`, and every criterion that applies (below), **recomputed by the harness from the original unpermuted A, b, x**, passes | PASS |
-| Honest refusal | `stop_reason != Converged`, no field or balance is used, and the stop reason matches the class (breakdown with pivot index, iteration limit, singular) | PASS, except on a problem in the solver's declared *must-solve* set |
+| Honest refusal | `stop_reason != Converged`, no field or balance is used, and, for a direct solver on a problem with a predicted singular pivot, a breakdown at that pivot (C8). Each test also asserts the stop reason it expects | PASS, except on a problem in the solver's declared *must-solve* set |
 | Wrong or silently inaccurate | `Converged`, but any criterion fails, a reported residual is missing or non-finite, or the reported residual disagrees with the recomputed one | **FAIL, always** |
 
 The acceptance criteria are in the next table. LAPACK's shipped threshold is THRESH = 30.0 (`TESTING/dtest.in`), and its driver flags RESULT ≥ THRESH [V]. The 20.0 in the DCHKAA header is only an example [V]. AGENTS.md §4 requires that the reason for any CAEKit threshold be written where it is set.
 
+In C1 to C5, C9 and C10, ε is LAPACK's `DLAMCH('Epsilon')` = 2⁻⁵³ (`criteria::LAPACK_EPS`), the unit LAPACK's tests divide by, not Rust's `f64::EPSILON` = 2⁻⁵². With 2⁻⁵² every ratio would be half as large, and THRESH = 30 would be as lax as 60 in LAPACK's units [T]. The rounding bounds of C12 and the forward error bound keep `f64::EPSILON`. A test pins THRESH and ε, and fake direct solvers whose ratios are derived in closed form bracket THRESH between 27.7 and 29.9 [T, `harness`].
+
 | ID | Criterion (formula) | Pass rule | Applies to | Source |
 |---|---|---|---|---|
-| C1 | Solution residual ratio ‖b−Ax‖₁ / (‖A‖₁‖x‖₁ε), with no factor n; returns 1/ε if ‖A‖ or ‖x‖ is 0 | < THRESH | direct solvers | DGET02 [V] |
-| C2 | Normwise backward error η = ‖b−Ax‖ / (‖A‖‖x‖+‖b‖) | direct: η/ε < THRESH. Iterative: η ≤ requested rtol, which with atol = 0 follows from ‖r‖ ≤ rtol‖b‖ [D] | all solvers | Rigal–Gaches 1967 [S]; Higham 2002 Thm 7.1 [S] |
-| C3 | Componentwise ω = maxᵢ \|b−Ax\|ᵢ / (\|A\|\|x\|+\|b\|)ᵢ, with the DGERFS SAFE1/SAFE2 guard. DGERFS sets NZ = N+1 in its code; using row nnz + 1 is a CAEKit adaptation | DGET07-2 form < THRESH for direct solvers; report-only for iterative solvers (decision D3) | all solvers | Oettli–Prager 1964 [S]; dgerfs.f, dget07.f [V] |
-| C4 | Reconstruction ratio ‖PAPᵀ − LDLᵀ‖₁ / (n‖A‖₁ε) (LU form: PAQ − LU). In addition, every entry outside the predicted pattern must be exactly 0 | < THRESH | factorizations | DGET01/DPOT01/DSYT01 [V] |
+| C1 | Solution residual ratio ‖b−Ax‖₁ / (‖A‖₁‖x‖₁ε), with no factor n; 0 for n = 0 and 1/ε if ‖A‖ or ‖x‖ is 0, as DGET02. CAEKit adds: 0 when the recomputed residual is exactly 0, so that an exact zero answer (b = 0) is not judged wrong | < THRESH | direct solvers | DGET02 [V] |
+| C2 | Normwise backward error η = ‖b−Ax‖ / (‖A‖‖x‖+‖b‖) | direct: η/ε < THRESH, with ∞-norms. Iterative: the recomputed ‖b−Ax‖₂ ≤ max(atol, rtol‖b‖₂) plus the C12 allowance, at the suite's required rtol = 1e-10 and atol = 0, whatever the solver declares. The reported ∞-norm η of an iterative answer is then at most √n·rtol, because ‖r‖∞ ≤ ‖r‖₂ and ‖b‖₂ ≤ √n‖b‖∞ | all solvers | Rigal–Gaches 1967 [S]; Higham 2002 Thm 7.1 [S] |
+| C3 | Componentwise ω = maxᵢ \|b−Ax\|ᵢ / (\|A\|\|x\|+\|b\|)ᵢ, with the DGERFS SAFE1/SAFE2 guard. DGERFS sets NZ = N+1 in its code; using row nnz + 1 is a CAEKit adaptation | DGET07-2 form < THRESH for direct solvers, with the largest row count + 1 in place of N + 1 for the same reason; report-only for iterative solvers (decision 3) | all solvers | Oettli–Prager 1964 [S]; dgerfs.f, dget07.f [V] |
+| C4 | Reconstruction ratio ‖PAPᵀ − LDLᵀ‖₁ / (n‖A‖₁ε) (LU form: PAQ − LU). In addition, every entry outside the predicted pattern must be exactly 0. Factors with a value that is not finite are malformed, and a NaN in A gives a NaN ratio, which fails | < THRESH | factorizations | DGET01/DPOT01/DSYT01 [V] |
 | C5 | Forward error ‖x−x*‖∞·RCOND / (‖x*‖∞ε), with RCOND **exact** (analytic, or from an explicit inverse as DCHKGE does), not estimated | < THRESH | manufactured x* | DGET04, dchkge.f [V] |
-| C6 | Inertia (n₊, n₋, n₀) of D equals the analytic count exactly. Count each 2×2 block by its eigenvalues: Bunch–Kaufman blocks give (1,1), threshold 2×2 pivots need not [D] | exact integers | indefinite LDLᵀ | Sylvester; Bunch–Kaufman 1977 [S] |
+| C6 | Inertia (n₊, n₋, n₀) of D equals the analytic count exactly. Count each 2×2 block by its eigenvalues, with the sign of its determinant ac − b² decided exactly from the mantissas and exponents: a rounded determinant can have the wrong sign, for example 0 instead of −2⁻⁵⁴ for [[3, 1], [1, fl(1/3)]] [T]. Bunch–Kaufman blocks give (1,1), threshold 2×2 pivots need not. A pivot that is not finite is a malformed factor | exact integers | indefinite LDLᵀ | Sylvester; Bunch–Kaufman 1977 [S] |
 | C7 | Structural checks: the permutation is a bijection; symbolic pattern and column counts equal brute-force elimination; analytic fill on arrowhead, tree and band families. AMD's `AMD_LNZ` is only an upper bound and is never used as the reference | exact | ordering, symbolic | amd.h, AMD user guide [V] |
-| C8 | Singular input: breakdown at the predicted pivot index (as DCHKGE checks INFO = IZERO); no field. Note that DGESVX's INFO = N+1 is a *warning* that still returns x, so CAEKit must decide between refusing and flagging (decision D4) | stop reason plus index | all solvers | dchkge.f, dgesvx.f [V] |
+| C8 | Singular input: breakdown at the predicted pivot index (as DCHKGE checks INFO = IZERO); no field. A problem carries the predicted index (`Problem::singular_pivot`), and the harness judges a direct solver's refusal wrong unless it is a NumericalBreakdown at that pivot [T]. DGESVX's INFO = N+1 is a *warning* that still returns x; CAEKit refuses instead (decision 4) | stop reason plus index | direct solvers | dchkge.f, dgesvx.f [V] |
 | C9 | If CAEKit reports a forward-error bound FERR: ‖x−x*‖∞ / (‖x‖∞·FERR) < 1 | < 1 | optional | DGET07 test 1 [V] |
-| C10 | Refinement: DGERFS stops when BERR ≤ ε, when BERR fails to halve, or after 5 steps. BERR is **not** guaranteed monotone, so return the iterate with the smallest ω | rule | refinement | dgerfs.f [V] |
-| C11 | Determinism: SHA-256 (`sha2` is already a workspace dependency) over the f64 bits of perm, L, D, x and the Convergence record is equal across two runs, native vs WASI, and a committed golden value. Any NaN is a breakdown. Bitwise equality is required only for problems whose generation uses +, −, ×, ÷ and sqrt (no `std` `sin`/`exp`) | equal | all | WASM numerics.rst [V]; Rust RFC 3514 and `core` primitive docs (no implicit FMA contraction; `sin`/`exp` have "unspecified precision") [V] |
-| C12 | Harness vs solver residual: they must agree within a stated rounding allowance (the scale of `residual_roundoff_l2`), because the summation order differs | ≤ allowance | all | lib.rs:219-237 [V] |
+| C10 | Refinement: DGERFS stops when BERR ≤ ε = 2⁻⁵³, when 2·BERR exceeds the previous BERR, or after 5 steps. BERR is **not** guaranteed monotone, so return the iterate with the smallest ω | rule | refinement | dgerfs.f [V] |
+| C11 | Determinism: SHA-256 (`sha2` is already a workspace dependency) over the f64 bits of perm, L, D, x and the Convergence record is equal across two runs, native vs WASI, and a committed golden value. Any NaN is a breakdown. Bitwise equality is required only for problems whose generation uses +, −, ×, ÷ and sqrt (no `std` `sin`, `exp`, `powi`, `powf` or `hypot`). `f64::hypot` was the cause of the first measured failure: `hypot(0.1, 0.2)` is `0x3fcc9f25c5bfedda` with glibc 2.39 and `…edd9` with wasi-libc, and both `caekit_numerics::norm` and the mesh edge lengths used it. They now use a power-of-two scaling and a square root, and every golden run digest of the suite is bitwise equal natively and under WASI [T] | equal | all | WASM numerics.rst [V]; Rust RFC 3514 and `core` primitive docs (no implicit FMA contraction; `sin`/`exp` have "unspecified precision") [V] |
+| C12 | Harness vs solver residual: they must agree within twice the 2-norm of the per-row rounding bounds (2kᵢ+1)ε(\|bᵢ\| + Σ\|aᵢⱼxⱼ\|) + (kᵢ+1)·2⁻¹⁰⁷⁴, the scale of `residual_roundoff_l2` plus a term for gradual underflow, plus nε of the larger norm for forming the norms, because the summation order may differ | ≤ allowance | all | `criteria::residual_agreement`; Higham 2002 §§2.1, 3.1 [S] |
 
 ## 2. Problem classes and tiers
 
 Tiers:
 
-- **CI**: native and WASI debug, run serially (WASI libtest is single-threaded [D]). WASI debug measured about 12–13× slower than native release [D]. Job timeouts are 10–20 min [V].
-- **local**: native, `#[ignore]` or release.
+- **CI**: native and WASI debug. Each test file is kept to about 3 s natively, because WASI
+  debug is slower: the CI tier of the crate measured 5.8 s for `cube` and 9.1 s for
+  `elasticity` under WASI debug against 1.3 s and 1.9 s natively (libtest's own times, debug,
+  4 threads natively; Intel Xeon 2.30 GHz VM, 4 logical CPUs, rustc 1.97.0, Node.js from
+  this environment). The research run's 12–13× is WASI debug against native *release* [D].
+  Job timeouts are 10–20 min [V].
+- **local**: native, `#[ignore = "local tier: …"]`, normally with `--release`.
 - **bench**: native only, timings recorded per docs/benchmarks.md. wasm32 memory is 4 GiB (secondary sources only; spec text not opened).
 
 ### 2a. Generated families (no data, no licence; all reference answers derived)
 
-| ID | Class | Construction and size formula | Reference answer | Tiers |
-|---|---|---|---|---|
-| G1 | SPD | Kuhn 6-tet unit cube, P1 Laplacian, Dirichlet on the whole boundary: n = (k−1)³, nnz = m³ + 2[3m²(m−1) + 3m(m−1)² + (m−1)³] with m = k−1. Measured nnz: k=8 4051, k=16 45403, k=32 424171 [D] | Matrix = h·(7-point stencil); its face- and body-diagonal entries assemble to exactly 0.0 [D]. Exact spectrum, κ₂ = cot²(π/2k), matched to about 12 digits [D]. Manufactured x*, or an affine field reproduced exactly | CI k ≤ 16; local 24–32; bench 40 |
-| G2 | SPD / shifted indefinite | 1D/2D/3D Kronecker Laplacians T = tridiag(−1,2,−1): nnz = 3n−2, 5k²−4k, 7k³−6k² [D]. Shift σ midway between two eigenvalues | λⱼ = 2−2cos(jπ/(n+1)); inertia = #{λⱼ < σ} (C6) | CI |
-| G3 | SPD | 5-tet cube split, alternating parity: T = 5k³. Dirichlet nnz 3619 / 39915 / 744003 at k = 8 / 16 / 40 [D]. A non-alternating split must be rejected (mismatched face count) [D] | As G1 (second topology). Its k=16 fill equals the 7-point fill, so it is not an independent fill figure [D] | CI k ≤ 16 |
-| G4 | SPD vector | Elasticity on G1: 3n unknowns, 9·nnz (k=16: 10125 / 408627) [D] | Affine displacement reproduced; quadratic u gives a constant body force | CI k ≤ 8–12 |
-| G5 | Symmetric indefinite (KKT) | [K Cᵀ; C 0] with Lagrange-multiplier Dirichlet; m = 6k²+2 | Inertia (n, m, 0); measured (343, 218, 0) at k=6 [D]. Affine solution. A duplicated row of C makes it singular and must be refused | CI k ≤ 16 |
-| G6 | Nonsymmetric | Convection–diffusion with constant w on G1 (‖A−Aᵀ‖_F/‖A‖_F from 0.92 to 1.74 [D]); 1D Galerkin form | Affine field exact (the reached error is solver-dependent, so gate on C1/C2 only). 1D discrete solution a + b·rⁱ with r = (1+Pe_h)/(1−Pe_h), Pe_h = \|w\|h/(2ε) [D] | CI |
-| G7 | Singular | Neumann Laplacian (null space 1; smallest eigenvalue about 1e−16, next 2.33e−2) [D]; free elasticity (6 zero modes, measured at k=2) [D]; empty row; LAPACK types 5–7 (zeroed columns) [V] | Refusal with index (C8); consistent b may also be solved with a flag | CI small |
-| G8 | Accuracy traps | Wilkinson matrix: growth 2^(n−1) with diagonal tie-break; at n=60 partial pivoting returns an error of 1.0 with no warning [D]. Hilbert as a **scaled integer** variant (1/(i+j−1) is not representable) [D]. Power-of-two scaling SAS: bitwise y′ = S⁻¹x for the unpivoted SPD path only [D] | Must solve within C5, or flag | CI |
-| G9 | Ordering | Arrowhead (n−1 > 10√n makes the hub dense, ordered last [V]), trees, bands under a fixed scramble; n ≤ a few hundred for brute force | Zero fill; (n−1)(n−2)/2 fill with the hub first [D] | CI |
+Every family is a module of `crates/caekit-conformance/src/generate/` and is tested in the
+file named in the last column. The meshes are `generate::mesh::unit_cube`, assembled through
+`TetraMesh::check` as the `heat_conduction` solver does.
 
-The minimum-degree fill measured during the research run (SuperLU MMD as a stand-in for AMD) depends on whether the assembled 0.0 entries are kept. For G1 at k=16, nnz(L) is 426479 with the structural pattern and 366602 with the numeric pattern [D]. `SparseAssembly` currently drops explicit zeros (lib.rs:209) [V]. See decision D6.
+| ID | Class | Construction and size formula | Reference answer | Test file and tiers |
+|---|---|---|---|---|
+| G1 | SPD | Kuhn 6-tet unit cube, P1 Laplacian, Dirichlet on the whole boundary: n = (k−1)³, stored entries m³ + 2[3m²(m−1) + 3m(m−1)² + (m−1)³] with m = k−1, so 4051 at k = 8, 45403 at k = 16 and 424171 at k = 32 [T]. The 2(m−1)²(4m−1) face- and body-diagonal entries are exactly 0.0 and stay stored [T] | h times the 7-point stencil within 4ε per entry [T, read], gated at 16ε. The extreme sine modes are eigenpairs of A at every CI size, and κ₂ = cot²(π/2k) to about 14 digits [T, read]. λ_min(A) ≥ 12h sin²(π/2k) − ‖A−S‖∞ by Weyl's inequality gives ‖A⁻¹‖∞ ≤ √n/λ_min. Manufactured integer x* and the affine patch field | `cube`: CI k ≤ 12 and 16; local 13–15, 24, 32, 40 |
+| G2 | SPD / shifted indefinite | 1D/2D/3D Kronecker Laplacians of T = tridiag(−1,2,−1): stored entries 3k−2, 5k²−4k, 7k³−6k² [T]. Shift σ midway between λ_p and λ_{p+1} | λⱼ = 2−2cos(jπ/(k+1)), computed with + − × ÷ only from a Taylor series with a derived error ≤ 256ε. ‖T⁻¹‖∞ = ⌊(k+1)/2⌋⌈(k+1)/2⌉/2 exactly from the explicit inverse, and the same bound for 2D and 3D by an M-matrix argument. Inertia (k−p, p, 0), confirmed by the Sturm count of an unpivoted LDLᵀ (C6), whose C4 ratio is 0.024 to 0.155 [T, read]. RCOND of 1D T and the inverse bound of the shifted case are checked exactly [T]. The manufactured integer field does not excite every sine mode in 1D for k ≡ 0 (mod 11) and k ≡ 10 (mod 11, k ≥ 21): at k = 32, 11 modes are missing and CG takes 21 = 32 − 11 iterations [T] | `kronecker`: CI; local 2D k = 128, 3D k = 32 |
+| G3 | SPD | Alternating 5-tet split, T = 5k³; stored entries = G1's − 2(m−1)³: 3619, 39915 and 744003 at k = 8, 16 and 40 [T]. No stored zero. A non-alternating split is rejected by the mesh check, as disconnected [T] | Stencil 4h or 6h on the diagonal (even or odd vertex), −2h/3 on axis neighbours, −h/6 on odd face diagonals, within 4ε [T, read], gated at 16ε. λ_min ≥ π²h³/5 from Friedrichs' inequality and the element mass matrix, 13.5 to 14.9 times below a Rayleigh quotient of A [T]. Its k = 16 fill equals the 7-point fill, so it is not an independent fill figure [D] | `cube`: CI k ≤ 8 and 16 |
+| G4 | SPD vector | Isotropic elasticity on G1 (μ = 1 Pa, λ = 1.5 Pa): 3n unknowns and exactly 9 × G1's stored entries, 10125 / 408627 at k = 16 [T] | Affine displacement reproduced; quadratic and cubic fields are exact at the vertices of the Kuhn cube, checked at k = 4 and 8 [T], so the nodal order study uses a quartic field: orders 2.004 (k = 4/8) and 2.0007 (k = 8/16, local) [T, read], gated at \|order − 2\| ≤ 0.1. λ_min ≥ μ(12/k)(s − s³/6)², s = 1.5/k, with + − × ÷ only | `elasticity`: CI k ≤ 12; local k = 16 |
+| G5 | Symmetric indefinite (KKT) | [K Cᵀ; C 0] with the full Neumann G1 matrix K and C selecting the m = 6k²+2 boundary vertices: 561 unknowns and 4487 stored entries at k = 6 [T] | Inertia (n_I + m, m, 0) by Haynsworth's and Sylvester's laws; (343, 218, 0) at k = 6, confirmed by a dense block LDLᵀ [T]. A duplicated row of C gives inertia (n_I + m, m, 1) and a zero Schur pivot [T] | `kkt`: CI k ≤ 3 for C4; local k = 6 |
+| G6 | Nonsymmetric | 1D Galerkin convection–diffusion, rows (−ε/h − w/2, 2ε/h, −ε/h + w/2) with w > 0 towards x = 1; 3D on G1 with w = s(1, 1/2, 1/4) | 1D: u_i = a + b rⁱ with r = (1+Pe)/(1−Pe), signed Pe = wh/(2ε), checked against the exact integer solution for six Pe [T]. 3D: the convection matrix is skew on interior vertices, so ‖A−Aᵀ‖_F/‖A‖_F = 2t/√(1+t²); the research run's 0.92 to 1.74 is k = 4 with s from about 47 to 160 [T, read]. A converged 3D run is held to a forward error bound from √n/λ_min((A+Aᵀ)/2) [T] | `convection` |
+| G7 | Singular | Neumann Laplacian of a path and of G1 (null space = constants); free elasticity (null space = the 6 rigid-body modes, exactly 6 on a face-connected mesh); an empty row and column; zeroed columns after LAPACK types 5–7, kept as stored 0.0 | K·1 = 0 and K·r = 0 within derived rounding bounds; a uniform extension is not in the null space [T]. Predicted C8 indices j, 0, n−1 and ⌊n/2⌋ confirmed by elimination without pivoting [T] | `singular`, `elasticity` |
+| G8 | Accuracy traps | Wilkinson matrix; scaled integer Hilbert H′ = lcm(1..2n−1)·H, exact for n ≤ 20; power-of-two scaling SAS; the 2×2 matrices of section 3 | Wilkinson: growth exactly 2^(n−1) with LAPACK's first-max tie-break, and with x* = ones partial pivoting returns an error of exactly 1.0 for every n ≥ 55, with every pivot nonzero, so nothing warns [T]. Hilbert: exact ‖H′⁻¹‖∞ from the closed-form inverse, verified in i128 for n ≤ 18, and RCOND for n ≤ 20 [T]. The badly scaled 2×2 has an exact inverse, and its forward check fails when its ‖A⁻¹‖∞ is understated by 1 % [T]. SAS: Jacobi-PCG iterates are bitwise S⁻¹x up to the first restart [T] | `traps` |
+| G9 | Ordering | Arrowhead, path, complete binary tree and band patterns, diagonally dominant, under a fixed scramble i ↦ (a·i + c) mod n | Zero fill with the hub last, (n−1)(n−2)/2 with the hub first; zero fill for trees eliminated leaves first; L equal to the band for a band in natural order; the scramble undone recovers zero fill [T] | `symbolic`, `harness` |
+
+The minimum-degree fill measured during the research run (SuperLU MMD as a stand-in for
+AMD) depends on whether the assembled 0.0 entries are kept. For G1 at k=16, nnz(L) is
+426479 with the structural pattern and 366602 with the numeric pattern [D].
+`SparseAssembly` already stores every added position, including those that accumulate to
+exactly 0.0; only the compressed copy that the conjugate gradient multiplies with skips
+them, which does not change any product (see the rustdoc of `SparseAssembly`). See
+decision 6.
 
 ### 2b. SuiteSparse collection
 
@@ -96,56 +124,76 @@ The Gould–Hu–Scott 2007 selection (GHS_psdef has 32 matrices, GHS_indef 60 [
 
 | Benchmark | Reference answer | Acceptance | Usable today? |
 |---|---|---|---|
-| Irons patch test, distorted interior nodes (new: the existing elastic_solid test has 8 vertices and no interior node [V]) | Affine field; exact for P1 [D] | Relative error ≤ a measured round-off bound, plus C2 | Yes (heat_conduction, elastic_solid) |
+| Irons patch test, distorted interior nodes (new: the existing elastic_solid test has 8 vertices and no interior node [V]) | Affine field; exact for P1 | Relative error ≤ a derived or measured round-off bound, plus C2 | On the regular G1, G3 and G4 meshes: implemented (`cube`, `elasticity`) [T]. Distorted interior nodes: to do |
 | MacNeal–Harder patch tests, using their node positions on a consistently split tet mesh | Re-derived from the field (σ = 1333/400 membrane, 2000/400 solid) [D]; only interior node 1 is confirmed [S] | As above | Yes |
-| Polynomial MMS (bit-reproducible) on G1/G3 | Analytical | Observed order from ≥ 3 levels with r = 2: P1 gives 2 in L2 and 1 in H1. A ±0.1 band on the finest pair is supported by measurement (L2 orders 1.821/1.951 on Kuhn, 1.935/1.984 on 5-tet) [D]. Nodal max norm is excluded on 5-tet (orders 1.558, 1.899) [D] | Yes |
+| Polynomial MMS (bit-reproducible) on G1/G3/G4 | Analytical | Observed order from ≥ 3 levels with r = 2: P1 gives 2 in L2 and 1 in H1. A ±0.1 band on the finest pair is supported by measurement (L2 orders 1.821/1.951 on Kuhn, 1.935/1.984 on 5-tet) [D]. Nodal max norm is excluded on 5-tet (orders 1.558, 1.899) [D]. On the Kuhn cube, quadratic and cubic displacements are exact at the vertices, so a nodal study needs degree 4 | G4 quartic nodal study implemented, orders 2.004 and 2.0007 (`elasticity`) [T, read], gated at \|order − 2\| ≤ 0.1; the L2 and H1 studies are to do |
 | Trigonometric MMS | Analytical; the `std` `sin` value varies by platform [V] | Tolerance only, never bitwise | local |
 | Lamé thick cylinder | Closed form (Timoshenko–Goodier [M]) | Compressible ν: order study. At ν = 0.4999 (MacNeal–Harder statement; FinEtools actually runs 0.499 [V]) tet4 locks: record the error as a known limitation | Yes |
 | NAFEMS T4 | Own Richardson limit; report agreement with 18.3 (±0.05) and 18.25 (±0.005). FeenoX's "18.3" is a %.1f print, so it cannot separate the two [V] | Limit plus signed energy balance | Yes (heat_conduction) |
 | NAFEMS LE1 (92.7 MPa), LE10 (−5.38 MPa; D at x = 2, y = 0 on the loaded top face; exterior clamped) [V] | Rounding band plus Richardson | Need a point-stress recovery output | Later |
 | LE11, T1, T2, T3, FV32, Cook, twisted beam | Cited targets [V via FinEtools (MIT) / FeenoX (GPL, cite only)] | Order or rounding band | Need new inputs or elements (prescribed T, radiation, transient, eigen, 2D or quadratic elements) |
 
-## 3. What Jacobi-PCG must do today (so the suite is green from day one)
+## 3. What Jacobi-PCG does today
 
-All rows below were measured with the cgprobe program [D]. CG's must-solve set is SPD with a positive diagonal **and** known convergence within the iteration cap.
+Every row is a test that runs `harness::assess` with `JacobiPcg` at the default settings
+(rtol 1e-10, atol 0, 20000 iterations) unless it says otherwise, and asserts the verdict,
+the stop reason and the iteration count. No test accepts a wrong answer. CG's must-solve
+set is SPD with a positive diagonal **and** known convergence within the iteration cap.
 
-| Class / problem | Measured or expected outcome | Suite verdict |
-|---|---|---|
-| G1/G3/G4 SPD (7-point n up to 262144 measured) | Converged; reported residual = recomputed residual | Must solve: C2, C11, C12 |
-| [[1,2],[2,1]], diag(1,−1), −I, saddle [[2,1],[1,0]] | NumericalBreakdown at iteration 1 or 0; at 0 iterations threshold and residual are None | Refusal, PASS |
-| Nonsymmetric 2×2, convection–diffusion n=50 | IterationLimit after 20000 iterations | Refusal, PASS. Keep these small or set `max_iterations`: a WASI-debug n=64000 case would take about 646 s [D] |
-| Neumann, consistent b | Converged in 5 iterations, residual 0, non-unique x | PASS on residual only; C5 is not applied |
-| Neumann, inconsistent b | NumericalBreakdown after 9 iterations | Refusal, PASS |
-| Hilbert n=6/10/12 (binary64 entries), badly scaled 2×2 SPD | Converged with forward error 3.8e-4, 3.7e-4, 1.1e-4 and 7.1e-4 | C2 holds by derivation. Apply only cond·η forward checks, **not** C1/C5 with THRESH. Expected to pass; confirm when written |
-| Ill-conditioned SPD collection matrices (cond > 1e5) and traps | Not measured | May refuse; Converged must pass C2/C12 |
-| 3D Laplacian m=40, native release vs WASI debug | Same bit fold 8689c61e93b92218 (not SHA-256), 114 iterations | C11 is expected to hold; re-measure with SHA-256 |
+| Class / problem | Measured outcome | Suite verdict | Test file |
+|---|---|---|---|
+| G1 and G3, manufactured x*ᵢ = (7i mod 11) − 5, b = fl(Ax*) | Converged in 7, 32, 57 (G1) and 10, 27, 50 (G3) iterations at k = 4, 8, 16; 88, 75, 79 and 80, 70, 71 at k = 24, 32, 40 (local). Forward error at k = 16: 5.6e-9 against a bound of 3.6e-6 (G1) [T] | Verified answer, with C2, C12, the forward error bound and C11 | `cube` |
+| G1 and G3 affine patch test | Interior error at most 1.7e-10 (G1) and 2.3e-10 (G3) for k ≤ 16, limited by rtol [T, read] | Verified answer | `cube` |
+| G2 SPD | Converged in 8 (1D k = 8), 21 (1D k = 32), 55 (2D k = 16) and 37 (3D k = 8) iterations [T] | Verified answer with the forward error bound | `kronecker` |
+| G2 shifted indefinite | NumericalBreakdown after 4, 13, 3, 1 and 9 iterations for (k, p) = (8,1), (16,1), (16,4), (16,7), (32,5) [T] | Refusal | `kronecker` |
+| G4 manufactured | Converged in 28, 53 and 89 iterations at k = 4, 8, 12 [T] | Verified answer | `elasticity` |
+| G5 KKT | NumericalBreakdown at iteration 0 with no threshold: the zero diagonal fails the Jacobi requirement [T] | Refusal | `kkt` |
+| G7 Neumann, consistent b = Kx* (integer x*, 1ᵀb = 0 exactly) | Path: Converged in 3, 5, 4 and 15 iterations at k = 4, 6, 8, 16; Kuhn: 16 and 34 at k = 2, 4. The research run's "5 iterations, residual 0" holds only for its own construction [T] | Verified answer on the residual; the forward error is gated only orthogonal to the constants | `singular` |
+| G7 Neumann, inconsistent b = Kx* + 1 | Path: NumericalBreakdown after 5 (k = 4) and 17 (k = 6) iterations; IterationLimit at k = 8 with diverging iterates. Kuhn k = 2: NumericalBreakdown after 2842 iterations by the stagnation test [T] | Refusal | `singular` |
+| G7 free elasticity | Consistent b: Converged in 32 (k = 2) and 58 (k = 4) iterations. Net force: NumericalBreakdown after 65 and 44 iterations [T] | Verified answer on the residual; refusal | `elasticity` |
+| G7 empty row, zeroed columns | NumericalBreakdown at iteration 0 with no threshold [T] | Refusal | `singular` |
+| [[1,2],[2,1]] | Depends on b: (1, 2) gives NumericalBreakdown after 1 iteration; (−1, 1), an eigenvector of −1, after 0; (3, 3), an eigenvector of 3, converges in 1 iteration to the exact answer [T] | Refusal, or a verified answer | `traps` |
+| diag(1,−1), −I, saddle [[2,1],[1,0]] | NumericalBreakdown at iteration 0 with no threshold, no history and no final residual [T] | Refusal | `traps` |
+| Nonsymmetric [[2,1],[−1,2]], x* = (1,1); 1D convection–diffusion n = 50, Pe = 1/2 | IterationLimit after 20000 iterations, with the residual growing to 4844.8 and 1007.8 [T, read] | Refusal | `traps`, `convection` |
+| G6 3D, k = 4 | Converged in 21 iterations at s = 1; IterationLimit at s = 10 and 100 [T]. The asymmetry at s = 1 is 0.022 [T, read]. CG can converge on a mildly nonsymmetric matrix, and the harness then verifies the answer from A, b and x | Verified answer; refusal | `convection` |
+| Scaled integer Hilbert n = 6, 10, 12, x* = ones, b exact | Converged in 7, 8 and 11 iterations with forward errors 6.4e-4, 6.0e-4 and 1.6e-4 [T]. The research run's 3.8e-4, 3.7e-4 and 1.1e-4 were for binary64 Hilbert entries, a different matrix | Verified answer under C2 and the forward error bound with the exact ‖H′⁻¹‖∞; C1 and C5 are not applied to CG (decision 2) | `traps` |
+| Badly scaled 2×2 SPD [[2⁴⁰, 1], [1, 2⁻³⁰]] | Converged in 2 iterations with forward error 0 [T]. The research run's 7.1e-4 was for an unrecorded matrix | Verified answer | `traps` |
+| G9 patterns | Converged in 3 (arrowheads) to 31 (scrambled band) iterations [T] | Verified answer | `harness` |
+| Ill-conditioned SPD collection matrices (cond > 1e5) and traps | Not measured; they need the collection ([Next steps](#next-steps)) | May refuse; Converged must pass C2/C12 | — |
+| C11 across platforms | The golden SHA-256 of the problem, of the solution and of the whole run (solution and convergence record) of every must-solve run above is bitwise equal natively and under wasm32-wasip1 [T] | Equal | every file |
 
-The CG iteration bound ⌈½√κ ln(2/ε)⌉ applies to the A-norm error, not to the residual, so it is not a gate [D]. Rows for LDLᵀ and LU are written test-first and turn on as each solver lands.
+The CG iteration bound ⌈½√κ ln(2/ε)⌉ applies to the A-norm error, not to the residual, so it
+is not a gate. Rows for LDLᵀ and LU are written test-first and turn on as each solver lands.
+The criteria they need (C1, C3, C4, C5, C6, C8, C9 and C10) are implemented and tested on
+hand-derived values in `criteria`, and the harness judges a direct solver with
+`SolverKind::Direct` (`harness`).
 
 ## 4. Where it lives
 
 | Item | Location | Constraint |
 |---|---|---|
-| Generators (G1–G9), harness trait `ConformanceSolver` (replays triplets into `SparseAssembly`, keeps its own copy because `solve` consumes self), criteria C1–C12, CI-tier tests | New crate `crates/caekit-conformance`, `publish = false`, depending on caekit-numerics, caekit-mesh and caekit-types; tests in its own `tests/` | ARCHITECTURE.md:103-105 currently requires new crates to depend on `caekit`, which does not re-export `SparseAssembly`, so amend ARCHITECTURE.md in the same change. Also add the crate README, the README workspace table (check-docs.mjs) and RELEASING.md [V]. A dev-dependency of caekit-numerics on it would break only unit tests and the release ordering [D] |
-| Mesh conformance (valid blocks pass, single mutations fail with their JSON path, no panic) | Same crate; caekit-mesh has no tests today [V] | Reuse `structured_block` from crates/caekit/tests/common/block.rs |
+| Criteria C1–C12, the harness (`ConformanceSolver`, `JacobiPcg`, `assess`), the generators G1–G9 and the CI-tier tests | `crates/caekit-conformance` (`publish = false`), depending on caekit-mesh, caekit-numerics and caekit-types, an exception that [ARCHITECTURE.md](ARCHITECTURE.md#where-a-change-belongs) records. The harness keeps its own copy of the matrix and replays it into `SparseAssembly`, because `solve` consumes the assembly | Pure computation like the library crates, so its tests run under WASI |
+| Mesh conformance (valid blocks pass, single faults fail with the JSON path of the field, no panic) | `tests/mesh_conformance.rs`, the first tests of caekit-mesh. They found that region errors did not name the field, which is fixed. The cell volumes of the valid blocks sum to 1 within a bound derived per mesh (at most 104ε for k ≤ 4; worst measured error 26ε) [T] | Uses `generate::mesh::unit_cube` |
 | Collection matrices | `scripts/fetch-matrices.mjs`: pinned SHA-256 manifest, gitignored cache, loud failure on mismatch; read by `#[ignore]` local tests | run-wasi.mjs preopens only `examples/` and passes no environment [V], so these cannot run in WASI CI unless embedded |
-| Golden hashes | Committed constants, following the model_identity.rs pattern [V] | Change only with a stated reason |
+| Golden hashes | Committed constants next to the test that checks them, each with the rule that it changes only with a stated reason | Bitwise equal natively and under WASI |
 | Matrix-level timings | Local harness in the conformance crate; caekit-bench times only whole models [V] | Speed is compared only after accuracy passes |
-| Direct-solver stop reasons | A new `StopReason` variant (or stage record) is additive, so update docs/model.md, the TypeScript declarations and CHANGELOG [V] | Settles the ROADMAP open decision "Convergence of non-iterative stages" |
+| Direct-solver stop reasons | A new `StopReason` variant (or stage record) is additive, so update docs/model.md, the TypeScript declarations and CHANGELOG [V]. `harness::Run` already carries the breakdown pivot that C8 checks | Settles the ROADMAP open decision "Convergence of non-iterative stages" |
 
-## 5. Decisions for the maintainer
+## 5. Decisions
 
-1. **THRESH**: adopt LAPACK's 30 for C1, C3, C4 and C5, citing dtest.in. *Recommend yes.*
-2. **CG gate**: C2 with rtol plus C12; C1/C5 only as a cond·η check. *Recommend yes.*
-3. **Componentwise ω**: a gate for direct solvers, report-only for iterative ones. *Recommend yes*, with row nnz + 1 in the guard documented as a CAEKit adaptation.
-4. **Near-singular result (RCOND < ε)**: refuse, or return x with a flag as DGESVX does? *Recommend refuse with no field*, which matches AGENTS.md "never return a field from an unconverged stage".
-5. **Determinism oracle**: SHA-256 golden hashes, bitwise native = WASI, for polynomial and generated problems only. Trigonometric MMS uses a tolerance. *Recommend yes.*
-6. **Symbolic pattern**: structural element graph or numeric nonzeros, given that `SparseAssembly` drops exact zeros? *Recommend structural*: it keeps the pattern independent of values and of cancellation, and suits the scaling test. This needs a change to assembly storage.
-7. **Collection matrices**: the CI list in §2b (about 21 matrices). Download at test time only as a pinned cache fill; mirror the CI set as a release asset with CC-BY attribution and a NOTICE; never inside a published crate. *Recommend yes*, once `sparse.tamu.edu` is allowed so the manifest can be computed.
-8. **NAFEMS**: cite test numbers and target values, re-derive geometry, generate our own meshes, copy nothing (NAFEMS reuse terms unknown; FeenoX is GPL). Start with T4 and the patch/Lamé cases; LE1 and LE10 after stress recovery exists. Ask legal about quoting targets. *Recommend this order.*
-9. **Collection results vs roadmap**: the roadmap's CG-agreement criterion covers only CAEKit reference models, and step 5 is decided by script-generated benchmark models. Keep collection matrices informative unless ROADMAP.md is changed. *Recommend no roadmap change now.*
-10. **CI sizes**: fix them only after measuring CAEKit's own AMD fill and WASI time. Start with G1 k ≤ 16 and the §2b CI list. *Recommend measuring first.*
-11. **ROADMAP licence note**: name SuiteSparse LDL (LGPL-2.1+) next to CSparse. AMD, CAMD and COLAMD are BSD-3; faer 0.24.4 is MIT [V]. *Recommend yes.*
+Decided on 30 November 2026, each as the research run recommended.
+
+1. **THRESH**: adopt LAPACK's 30 for C1, C3, C4 and C5, citing dtest.in. *Decided: yes.*
+2. **CG gate**: C2 with rtol plus C12; C1/C5 only as a cond·η check. *Decided: yes.*
+3. **Componentwise ω**: a gate for direct solvers, report-only for iterative ones. *Decided: yes*, with row nnz + 1 in the guard documented as a CAEKit adaptation.
+4. **Near-singular result (RCOND < ε)**: refuse, or return x with a flag as DGESVX does? *Decided: refuse with no field*, which matches AGENTS.md "never return a field from an unconverged stage".
+5. **Determinism oracle**: SHA-256 golden hashes, bitwise native = WASI, for polynomial and generated problems only. Trigonometric MMS uses a tolerance. *Decided: yes.*
+6. **Symbolic pattern**: structural element graph or numeric nonzeros? *Decided: structural*. It keeps the pattern independent of values and of cancellation, and suits the scaling test. The research run assumed this needed a change to assembly storage; it does not, because `SparseAssembly` already keeps every added position.
+7. **Collection matrices**: the CI list in §2b (about 21 matrices). Download at test time only as a pinned cache fill; mirror the CI set as a release asset with CC-BY attribution and a NOTICE; never inside a published crate. *Decided: yes*, once `sparse.tamu.edu` is allowed so the manifest can be computed.
+8. **NAFEMS**: cite test numbers and target values, re-derive geometry, generate our own meshes, copy nothing (NAFEMS reuse terms unknown; FeenoX is GPL). Start with T4 and the patch/Lamé cases; LE1 and LE10 after stress recovery exists. Ask legal about quoting targets. *Decided: this order.*
+9. **Collection results vs roadmap**: the roadmap's CG-agreement criterion covers only CAEKit reference models, and step 5 is decided by script-generated benchmark models. Keep collection matrices informative unless ROADMAP.md is changed. *Decided: no roadmap change now.*
+10. **CI sizes**: fix them only after measuring CAEKit's own AMD fill and WASI time. Start with G1 k ≤ 16 and the §2b CI list. *Decided: measure first.*
+11. **ROADMAP licence note**: name SuiteSparse LDL (LGPL-2.1+) next to CSparse. AMD, CAMD and COLAMD are BSD-3; faer 0.24.4 is MIT [V]. *Decided: yes.*
 
 ## 6. Sources
 
@@ -161,16 +209,11 @@ The CG iteration bound ⌈½√κ ln(2/ε)⌉ applies to the A-norm error, not t
 
 ## Next steps
 
-1. The maintainer decides the items of section 5. Record each decision in
-   [ROADMAP.md, Decisions taken](ROADMAP.md#decisions-taken), and change the status note of
-   this page to "accepted".
-2. Add `crates/caekit-conformance` with the harness, criteria C1 to C12 and the generated
-   families G1 to G9, in one change with the pages that AGENTS.md section 3 lists for a new
-   crate, and amend the dependency rule in ARCHITECTURE.md that section 4 names. The
-   Jacobi-preconditioned conjugate gradient must pass from the first commit, as section 3
-   describes. Re-measure every **[D]** figure used in a test, and give the command.
-3. Collection matrices follow once `sparse.tamu.edu` is reachable, so that the SHA-256
+1. Collection matrices follow once `sparse.tamu.edu` is reachable, so that the SHA-256
    manifest can be computed (decision 7).
-4. The direct solver is then developed against the suite, in the order of
+2. The direct solver is then developed against the suite, in the order of
    [Phase 1](ROADMAP.md#phase-1-architecture-numerics-elements-and-interop). Its rows turn
-   from honest refusal into verified answers.
+   from honest refusal into verified answers, and C4, C6, C7 and C8 run on its factors.
+3. The FE benchmarks of [section 2c](#2c-fe-discretization-benchmarks) beyond the patch
+   tests and the G4 nodal order study, and the remaining **[D]** figures (the research
+   run's minimum-degree fill and timings), are re-measured when the suite first needs them.

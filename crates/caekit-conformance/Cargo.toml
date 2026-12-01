@@ -1,0 +1,20 @@
+[package]
+name = "caekit-conformance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Conformance suite of the CAEKit core layer: acceptance criteria, generated problems and the harness"
+readme = "README.md"
+# A test suite of the core layer, run by `cargo test`. It is not distributed.
+publish = false
+
+[dependencies]
+caekit-mesh.workspace = true
+caekit-numerics.workspace = true
+caekit-types.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true

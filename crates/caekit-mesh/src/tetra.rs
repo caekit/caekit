@@ -167,7 +167,8 @@ impl TetraMesh {
     /// Validates the mesh and derives element geometry, boundary triangles and mesh metrics.
     ///
     /// `path` is the model path of the mesh; it prefixes error paths and becomes
-    /// [`MeshMetrics::name`]. Returns [`Error::InvalidModel`] when:
+    /// [`MeshMetrics::name`]. Returns [`Error::InvalidModel`], whose path names the offending
+    /// field, such as `{path}.cells[3]` or `{path}.boundary_regions[1].faces[0]`, when:
     ///
     /// - there are fewer than four vertices or no cells, or a coordinate is not finite;
     /// - a cell has an out-of-range or repeated vertex index, has the same vertex set as an earlier
@@ -353,12 +354,18 @@ impl TetraMesh {
             let assigned = &region.faces;
             let region = &region.name;
             let region_path = format!("{path}.boundary_regions[{i}]");
-            nonempty(&region_path, region)?;
+            nonempty(&format!("{region_path}.name"), region)?;
             if boundaries.contains_key(region.as_str()) {
-                return Err(Error::invalid(region_path, "duplicate region name"));
+                return Err(Error::invalid(
+                    format!("{region_path}.name"),
+                    "duplicate region name",
+                ));
             }
             if assigned.is_empty() {
-                return Err(Error::invalid(region_path, "region has no faces"));
+                return Err(Error::invalid(
+                    format!("{region_path}.faces"),
+                    "region has no faces",
+                ));
             }
             let mut triangles = Vec::with_capacity(assigned.len());
             let mut owners = adjacency.as_mut().map(|faces| {
@@ -372,7 +379,7 @@ impl TetraMesh {
                 key.sort_unstable();
                 let Some(owner) = faces.remove(&key).filter(|owner| owner.other.is_none()) else {
                     return Err(Error::invalid(
-                        format!("{region_path}[{i}]"),
+                        format!("{region_path}.faces[{i}]"),
                         "region references an unknown, interior, or already assigned face",
                     ));
                 };
@@ -456,7 +463,10 @@ fn element(p: [[f64; 3]; 4]) -> Option<(Tet, f64, f64, f64)> {
     }
     let squared_edges: f64 = lengths
         .into_iter()
-        .map(|length| (length / longest).powi(2))
+        .map(|length| {
+            let ratio = length / longest;
+            ratio * ratio
+        })
         .sum();
     let quality = (12.0 * (determinant / 2.0).powf(2.0 / 3.0) / squared_edges).min(1.0);
     let centroid = std::array::from_fn(|i| p.iter().map(|point| point[i] * 0.25).sum());
@@ -493,6 +503,23 @@ fn face_geometry(
     Some((area, outward, normal_points_in))
 }
 
-fn length(v: [f64; 3]) -> f64 {
-    v.into_iter().fold(0.0_f64, f64::hypot)
+/// Euclidean length by the platform-independent method of `caekit_numerics::norm`, which this
+/// crate does not depend on: scaling by the power of two at or below the largest magnitude is
+/// exact, and the squares, sum and square root are correctly rounded, so every platform gives the
+/// same bits. `f64::hypot` does not (its last bit differs between the native libm and
+/// wasi-libc), and the length scales every element volume and gradient.
+pub(crate) fn length(v: [f64; 3]) -> f64 {
+    if v.iter().any(|x| x.is_infinite()) {
+        return f64::INFINITY;
+    }
+    let largest = v.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    if v.iter().any(|x| x.is_nan()) {
+        return f64::NAN;
+    }
+    if largest == 0.0 {
+        return 0.0;
+    }
+    let scale = f64::from_bits(largest.to_bits() & 0x7ff0_0000_0000_0000).max(f64::MIN_POSITIVE);
+    let [x, y, z] = v.map(|x| x / scale);
+    scale * (x * x + y * y + z * z).sqrt()
 }
