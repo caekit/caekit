@@ -25,7 +25,7 @@ codes it relies on. [Python](python.md) · [WebAssembly](wasm.md) · [Model and 
 2. **Validate.** `check` and `solve` reject an invalid model with an error. A value that
    fails validation is named by its JSON path and the requirement it violates; a
    structural error, such as an unknown field or a wrong type, is reported by the JSON
-   parser without a path ([errors](model.md#errors)). Show that message to the person or
+   parser, usually without a path ([errors](model.md#errors)). Show that message to the person or
    program that wrote the model.
 3. **Solve and read `stop_reason`.** A run that stops without convergence is returned, not
    raised. It keeps the convergence traces and withholds every physical field and balance,

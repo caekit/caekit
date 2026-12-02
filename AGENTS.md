@@ -77,7 +77,7 @@ against the code. Link to them; do not copy them here.
 - Unknown versions, fields, physics kinds and condition kinds are errors
   (`deny_unknown_fields`).
 - A value that fails validation returns `Error::invalid(path, message)` with the JSON path
-  of the field. Structural errors come from the JSON parser without a path, as
+  of the field. Structural errors come from the JSON parser, usually without a path, as
   [docs/model.md](docs/model.md#errors) describes.
   No model input may cause a panic. `expect` and `unreachable!` are for invariants that
   earlier validation established, and their message names that invariant.

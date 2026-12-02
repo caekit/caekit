@@ -59,7 +59,7 @@ or static and linear; see [Scope and limits](#scope-and-limits).
   model.
 - **Strict input.** Unknown fields and kinds are errors. A value that fails validation
   names its JSON path and the requirement it violates; a structural error, such as an
-  unknown field, is reported by the JSON parser without a path
+  unknown field, is reported by the JSON parser, usually without a path
   ([errors](docs/model.md#errors)). A model document keeps its meaning across releases.
 - **Embeddable.** The library crates are pure Rust without I/O, threads or clocks, under
   MIT or Apache-2.0, and need no commercial software, licence server or network.

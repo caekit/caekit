@@ -64,7 +64,7 @@ fn main() -> Result<(), caekit::Error> {
 ```
 
 `Model::from_json` rejects unknown schema versions, fields, physics kinds and condition
-kinds. A value that fails validation is named by its JSON path; a structural error, such as an unknown field or a wrong type, is reported by the JSON parser without a path
+kinds. A value that fails validation is named by its JSON path; a structural error, such as an unknown field or a wrong type, is reported by the JSON parser, usually without a path
 ([errors](https://github.com/caekit/caekit/blob/master/docs/model.md#errors)). `solve` returns a report even when a
 numerical stage stops without convergence: read `stop_reason`. Such a report keeps the
 convergence traces and withholds the physical fields and balances.
