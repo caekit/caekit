@@ -152,10 +152,13 @@ one of three forms.
 | Problem | How the message locates it |
 | --- | --- |
 | A value that fails validation: a negative length, an unknown region name, an inconsistent mesh, an output that the physics kind does not provide | Its JSON path and the violated requirement, for example `physics.geometry.length_m: must be positive and finite` |
-| A structural problem: malformed JSON, an unknown or missing field, a value of the wrong type, an unknown physics kind, condition kind or output name | The message of the JSON parser after `invalid model JSON:`. It names the unknown or missing key, the expected type or the accepted names, but not the JSON path. Its line and column are where the parser stopped: for a field inside `physics` that is the end of the `physics` object, because the case is decoded only once its `kind` is known. A malformed number inside `physics.thermal.materials` is the exception and is named by its path. |
+| A structural problem: malformed JSON, a number out of range, an unknown or missing field, a value of the wrong type, an unknown physics kind, condition kind or output name | The message of the JSON parser after `invalid model JSON:`. It says what the parser found and, where it can, what it expected, but gives no JSON path. Its line and column are where the parser noticed the problem, which is the position of the problem itself with one exception: an unknown or missing field, a value of the wrong type or an unknown condition kind inside the physics case is reported at the end of the `physics` object, because the case is decoded only once its `kind` is known. A malformed number inside `physics.thermal.materials` is named by its path. |
 | An unsupported `schema_version` | The version that was found and the version that is supported |
 
 A computed value that fails a physical check during the solve, such as a solved
 temperature at or below absolute zero, is reported in the first form with a description of
 the value instead of a path. When the model is given as a Python mapping or a JavaScript object, the bindings
-serialize it to JSON first, so a line and column refer to that serialized text.
+serialize it to JSON first, so a line and column refer to that serialized text. A Python
+mapping that cannot be written as JSON is rejected before that: NaN, an infinity or a
+circular reference raises `InvalidModelError` with `model cannot be written as JSON`, and a
+value of a type that JSON cannot hold raises `TypeError`.
