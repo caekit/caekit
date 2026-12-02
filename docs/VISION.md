@@ -47,8 +47,8 @@ What each of them can solve today is bounded by [the implemented capabilities](C
   each numerical stage and signed conservation balances. A run that does not converge
   returns its traces and no fields, so there is nothing to misread.
 - **Refuse honestly.** Invalid input is an error: a value that fails validation names its
-  JSON path, and a structural error gives its line and column. The library never guesses
-  what a model meant.
+  JSON path, and a structural error names what the JSON parser found
+  ([errors](model.md#errors)). The library never guesses what a model meant.
 - **Say what is assumed.** Every capability documents its assumptions, its supported and
   unsupported conditions and its measured errors.
 - **Data, not scripts.** A model is a versioned JSON document that any language can write

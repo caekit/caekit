@@ -511,7 +511,7 @@ How to read the columns:
 | Ansys area | Ansys logic | CAEKit today | Fit | Horizon |
 | --- | --- | --- | --- | --- |
 | MAPDL input deck, Workbench project | One file defines mesh, materials, loads and settings | Versioned JSON model, `deny_unknown_fields` | Fits | Today |
-| Model and mesh checks | Checks before the solve | `check`: validation errors with a JSON path, parse errors with line and column, mesh metrics | Fits | Today |
+| Model and mesh checks | Checks before the solve | `check`: validation errors with a JSON path, parser errors that name the unknown key or type ([errors](model.md#errors)), mesh metrics | Fits | Today |
 | Mechanical linear static | `K u = f`, reactions, stress | Linear (4-node) tetrahedra, axial bar, signed balances | Fits | Today |
 | Element library (SOLID186/187, BEAM188, SHELL181) | Quadratic solids, hexahedra, beams, shells | Linear tetrahedra and line elements | Fits | Phase 1, Phase 2 |
 | Composites (ACP) | Layered shells, failure criteria | None | Fits | Phase 4 |
@@ -582,7 +582,7 @@ The rows of the map whose horizon is Today are similar as well.
 | Scale | Threads, MPI and GPU in the solver | The serial binary64 reference path defines the result. An accelerated backend lives outside the library crates and is checked against that path ([open decision](#open-decisions)). |
 | Memory | Native address space | wasm32 can address at most 4 GiB. Reference models stay sized for wasm32, the WebAssembly path keeps an iterative solver, and large-model cases run native only. |
 | Unconverged runs | Workflows can display intermediate results | Traces only. Fields and balances are withheld. |
-| Input problems | A mix of warnings and errors | Every input problem is an error: a JSON path for a value that fails validation, a line and column for a structural error, the number of an unsupported schema version. |
+| Input problems | A mix of warnings and errors | Every input problem is an error: a JSON path for a value that fails validation, the parser's description for a structural error, the version for an unsupported schema version ([errors](model.md#errors)). |
 | Stochastic methods | Monte Carlo and random sampling | No random numbers today ([open decision](#open-decisions)). |
 | Geometry | CAD and meshing in the product | Meshes are supplied in JSON today. Priority 2 adds mesh import. There is no geometry kernel. |
 | Evolution | Defaults may change between releases | Additive kinds and optional fields under schema version 1. The meaning and digest of existing documents never change. |

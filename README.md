@@ -58,8 +58,9 @@ or static and linear; see [Scope and limits](#scope-and-limits).
   WASI builds of the command-line tool agree to a relative 1e-10 on every reference
   model.
 - **Strict input.** Unknown fields and kinds are errors. A value that fails validation
-  names its JSON path and the requirement it violates; a structural error gives its line
-  and column. A model document keeps its meaning across releases.
+  names its JSON path and the requirement it violates; a structural error, such as an
+  unknown field, is reported by the JSON parser without a path
+  ([errors](docs/model.md#errors)). A model document keeps its meaning across releases.
 - **Embeddable.** The library crates are pure Rust without I/O, threads or clocks, under
   MIT or Apache-2.0, and need no commercial software, licence server or network.
 

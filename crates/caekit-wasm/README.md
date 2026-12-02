@@ -57,9 +57,8 @@ console.log(`extension ${extension.toExponential(3)} m, solver ${report.executio
 
 `solve` and `check` accept the model as JSON text, as a `Uint8Array` of UTF-8 JSON or as
 the parsed object. An invalid model throws an error with `name === "CaekitError"` and
-`kind === "invalid_model"`. A value that fails validation is named by its JSON path; a structural error, such as an
-unknown field or a wrong type, gives its line and column; an unsupported schema version is
-named by its number. A run that stops without
+`kind === "invalid_model"`. A value that fails validation is named by its JSON path;
+a structural error, such as an unknown field or a wrong type, is reported by the JSON parser without a path ([errors](https://github.com/caekit/caekit/blob/master/docs/model.md#errors)). A run that stops without
 convergence is returned, not thrown: read `report.stop_reason`. TypeScript declarations
 of the report are included.
 

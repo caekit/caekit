@@ -60,9 +60,8 @@ print(f"extension {extension:.3e} m, solver {report['execution']['solver_version
 
 `solve` and `check` accept the model as a mapping, as JSON text, as UTF-8 JSON bytes or as
 a `pathlib.Path` naming a file. An invalid model raises `caekit.InvalidModelError`.
-A value that fails validation is named by its JSON path; a structural error, such as an
-unknown field or a wrong type, gives its line and column; an unsupported schema version is
-named by its number. A run that stops without convergence is returned, not raised:
+A value that fails validation is named by its JSON path; a structural error, such as an unknown field or a wrong type, is reported by the JSON parser without a path
+([errors](https://github.com/caekit/caekit/blob/master/docs/model.md#errors)). A run that stops without convergence is returned, not raised:
 read `report["stop_reason"]`.
 
 ## Documentation

@@ -125,8 +125,8 @@ for (const kind of advertised.keys()) {
   if (!known.has(kind)) problem(`docs/CAPABILITIES.md lists \`${kind}\` as ${advertised.get(kind)}, but no physics kind has that name`);
 }
 const sections = new Map();
-// A section ends at the next heading of level 1, 2 or 3; fenced code is ignored, so a
-// shell comment inside it is not mistaken for a heading.
+// A section ends at the next heading of level 1, 2 or 3. Code fenced with ``` at the start
+// of a line is ignored (prose()), so a shell comment inside it is not taken for a heading.
 for (const section of prose("docs/CAPABILITIES.md").split(/^### /m).slice(1).map((text) => text.split(/^#{1,2} /m)[0])) {
   for (const [, kind] of section.matchAll(/`physics\.kind` is `([a-z0-9_]+)`/g)) {
     if (!known.has(kind)) problem(`docs/CAPABILITIES.md describes \`physics.kind\` \`${kind}\`, but no physics kind has that name`);
@@ -148,8 +148,9 @@ for (const variant of kinds) {
   if (!sections.has(kind)) problem(`docs/CAPABILITIES.md has no section that says \`physics.kind\` is \`${kind}\``);
   else {
     if (!sections.get(kind).includes(`(physics/${kebab(variant)}.md)`)) problem(`docs/CAPABILITIES.md: the section of \`${kind}\` does not link ${page}`);
-    const statusRow = sections.get(kind).split("\n").filter((line) => line.trimStart().startsWith("|")).map(cells).find((row) => row[0] === "Status");
-    const sectionStatus = /^(Implemented|Experimental|Planned)\b/.exec((statusRow?.[1] ?? "").replace(/[*_]/g, ""))?.[1];
+    const statusOf = (row) => /^(Implemented|Experimental|Planned)\b/.exec((row[1] ?? "").replace(/[*_]/g, ""))?.[1];
+    const statusRow = sections.get(kind).split("\n").filter((line) => line.trimStart().startsWith("|")).map(cells).find((row) => row[0] === "Status" && statusOf(row));
+    const sectionStatus = statusRow && statusOf(statusRow);
     if (advertised.has(kind) && sectionStatus !== advertised.get(kind)) {
       problem(`docs/CAPABILITIES.md: the table gives \`${kind}\` the status ${advertised.get(kind)}, its section ${sectionStatus ?? "none"}`);
     }

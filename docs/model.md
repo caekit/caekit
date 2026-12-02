@@ -143,3 +143,19 @@ The absolute residual tolerance of a stage is in its residual unit. The optional
 `physics.coupling_solver` of the cooling channel takes `relative_residual_tolerance`,
 `absolute_residual_tolerance_w` and `max_iterations` and defaults to 1e-10, 1e-10 W and
 1,000 sweeps.
+
+## Errors
+
+An invalid model is rejected before anything is solved. The message says what is wrong in
+one of three forms.
+
+| Problem | How the message locates it |
+| --- | --- |
+| A value that fails validation: a negative length, an unknown region name, an inconsistent mesh, an output that the physics kind does not provide | Its JSON path and the violated requirement, for example `physics.geometry.length_m: must be positive and finite` |
+| A structural problem: malformed JSON, an unknown or missing field, a value of the wrong type, an unknown physics kind, condition kind or output name | The message of the JSON parser after `invalid model JSON:`. It names the unknown or missing key, the expected type or the accepted names, but not the JSON path. Its line and column are where the parser stopped: for a field inside `physics` that is the end of the `physics` object, because the case is decoded only once its `kind` is known. A malformed number inside `physics.thermal.materials` is the exception and is named by its path. |
+| An unsupported `schema_version` | The version that was found and the version that is supported |
+
+A computed value that fails a physical check during the solve, such as a solved
+temperature at or below absolute zero, is reported in the first form with a description of
+the value instead of a path. When the model is given as a Python mapping or a JavaScript object, the bindings
+serialize it to JSON first, so a line and column refer to that serialized text.

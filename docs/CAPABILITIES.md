@@ -38,9 +38,10 @@ used from a checkout until the first release. [README](../README.md#install)
 ## What every capability provides
 
 - **Validation before solving.** `check` reports the metrics of every mesh and the shape
-  quality of every tetrahedral mesh. A value that fails validation is an error that names its JSON path and the requirement
-  it violates. A structural error, such as an unknown or missing field, a wrong type or an
-  unknown kind, is reported by the JSON parser with its line and column.
+  quality of every tetrahedral mesh. A value that fails validation is an error that names
+  its JSON path and the requirement it violates; a structural error, such as an unknown
+  field or a wrong type, is reported by the JSON parser without a path.
+  [Errors](model.md#errors)
 - **Convergence evidence.** Each numerical stage reports its threshold, its iterations,
   its stop reason and the residual recomputed from the solved system.
 - **Conservation balances.** Signed terms and their imbalance, reported independently of
