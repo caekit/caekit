@@ -1,7 +1,7 @@
 # caekit
 
-Python bindings for [CAEKit](https://github.com/caekit/caekit), a Rust project for
-open-source multiphysics engineering simulation. A model is a versioned JSON document.
+Python bindings for [CAEKit](https://github.com/caekit/caekit), an open-source,
+embeddable engineering simulation library. A model is a versioned JSON document.
 `caekit.solve` validates it, runs the reference double-precision CPU solver and returns the
 run report, with convergence evidence and conservation balances, as plain dicts and lists.
 
@@ -59,13 +59,16 @@ print(f"extension {extension:.3e} m, solver {report['execution']['solver_version
 ```
 
 `solve` and `check` accept the model as a mapping, as JSON text, as UTF-8 JSON bytes or as
-a `pathlib.Path` naming a file. An invalid model raises `caekit.InvalidModelError` with the
-path of the offending field. A run that stops without convergence is returned, not raised:
+a `pathlib.Path` naming a file. An invalid model raises `caekit.InvalidModelError`.
+A value that fails validation is named by its JSON path; a structural error, such as an unknown field or a wrong type, is reported by the JSON parser, usually without a path
+([errors](https://github.com/caekit/caekit/blob/master/docs/model.md#errors)). A run that stops without convergence is returned, not raised:
 read `report["stop_reason"]`.
 
 ## Documentation
 
 - [Python reference](https://github.com/caekit/caekit/blob/master/docs/python.md)
+- [Capabilities: problems solved, limits and evidence](https://github.com/caekit/caekit/blob/master/docs/CAPABILITIES.md)
+- [Worked examples](https://github.com/caekit/caekit/blob/master/docs/examples.md)
 - [Model and result format](https://github.com/caekit/caekit/blob/master/docs/model.md)
 - [Physics cases and their analytical references](https://github.com/caekit/caekit/tree/master/docs/physics)
 - [Changelog](https://github.com/caekit/caekit/blob/master/CHANGELOG.md)

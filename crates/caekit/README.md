@@ -1,9 +1,9 @@
 # caekit
 
-Multiphysics engineering simulation in Rust. A model is a versioned JSON document.
-`caekit` validates it, solves it with checked reference solvers on the double-precision CPU
-path and returns a run report that carries convergence evidence, conservation balances and
-the requested quantities with their units. The same solver is available as the
+An embeddable, open-source engineering simulation library in Rust. A model is a versioned
+JSON document. `caekit` validates it, solves it with checked reference solvers on the
+double-precision CPU path and returns a run report that carries convergence evidence,
+conservation balances and the requested quantities with their units. The same solver is available as the
 [`caekit` command-line tool](https://crates.io/crates/caekit-cli), from
 [Python](https://pypi.org/project/caekit/) and as
 [WebAssembly](https://www.npmjs.com/package/caekit-wasm).
@@ -64,7 +64,8 @@ fn main() -> Result<(), caekit::Error> {
 ```
 
 `Model::from_json` rejects unknown schema versions, fields, physics kinds and condition
-kinds, and names the path of the offending field. `solve` returns a report even when a
+kinds. A value that fails validation is named by its JSON path; a structural error, such as an unknown field or a wrong type, is reported by the JSON parser, usually without a path
+([errors](https://github.com/caekit/caekit/blob/master/docs/model.md#errors)). `solve` returns a report even when a
 numerical stage stops without convergence: read `stop_reason`. Such a report keeps the
 convergence traces and withholds the physical fields and balances.
 
@@ -75,7 +76,7 @@ convergence traces and withholds the physical fields and balances.
 | [`axial_bar`](https://github.com/caekit/caekit/blob/master/docs/physics/axial-bar.md) | Static small-strain axial deformation of a uniform bar |
 | [`laminar_channel`](https://github.com/caekit/caekit/blob/master/docs/physics/laminar-channel.md) | Steady, fully developed laminar flow between parallel plates |
 | [`cooling_channel`](https://github.com/caekit/caekit/blob/master/docs/physics/cooling-channel.md) | Laminar coolant heated through a conductive wall |
-| [`elastic_solid`](https://github.com/caekit/caekit/blob/master/docs/physics/elastic-solid.md) | Three-dimensional isotropic linear elasticity on tetrahedra |
+| [`elastic_solid`](https://github.com/caekit/caekit/blob/master/docs/physics/elastic-solid.md) | Three-dimensional isotropic linear elasticity on tetrahedra (experimental: its error in bending is not measured yet) |
 | [`heat_conduction`](https://github.com/caekit/caekit/blob/master/docs/physics/heat-conduction.md) | Steady isotropic heat conduction in a tetrahedral solid |
 | [`multimaterial_heat_conduction`](https://github.com/caekit/caekit/blob/master/docs/physics/multimaterial-heat-conduction.md) | Steady conduction through volume regions in ideal contact |
 | [`thermoelastic_solid`](https://github.com/caekit/caekit/blob/master/docs/physics/thermoelastic-solid.md) | Heat conduction followed by thermal-expansion elasticity |
@@ -87,6 +88,8 @@ material properties, so verify a result independently before you rely on it.
 
 ## Documentation
 
+- [Capabilities: problems solved, limits and evidence](https://github.com/caekit/caekit/blob/master/docs/CAPABILITIES.md)
+- [Worked examples in Rust, Python, JavaScript and the shell](https://github.com/caekit/caekit/blob/master/docs/examples.md)
 - [Model and result format](https://github.com/caekit/caekit/blob/master/docs/model.md)
 - [Architecture](https://github.com/caekit/caekit/blob/master/docs/ARCHITECTURE.md)
 - [Source and data provenance](https://github.com/caekit/caekit/blob/master/docs/provenance.md)

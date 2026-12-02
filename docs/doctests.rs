@@ -17,6 +17,9 @@ mod pages {
     #[doc = include_str!("../README.md")]
     pub struct Readme;
 
+    #[doc = include_str!("examples.md")]
+    pub struct Examples;
+
     #[doc = include_str!("physics/multimaterial-heat-conduction.md")]
     pub struct MultimaterialHeatConduction;
 

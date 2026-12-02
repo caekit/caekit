@@ -10,7 +10,8 @@ on `caekit-types` directly when you build on this layer alone.
 
 It holds the values that cross crate boundaries and appear in the JSON documents:
 
-- `Error`, with the path of the offending model field, and the `finite`, `positive` and
+- `Error`, whose `InvalidModel` variant carries the JSON path of the offending model field
+  (or, for a computed value, a description of it), and the `finite`, `positive` and
   `nonempty` checks that produce it.
 - `Output`, the name of every quantity a model can request, and `Quantity`, its value with
   unit and sample positions.

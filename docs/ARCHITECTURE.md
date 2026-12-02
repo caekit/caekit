@@ -11,8 +11,10 @@ workspace is divided, which way dependencies point and where a change belongs.
    package.
 2. `from_json` reads `schema_version` before anything else, decodes the typed model and
    validates geometry, meshes, conditions and the requested outputs. Unknown versions,
-   fields and kinds are errors that name the path of the field. Validation returns a
-   `ModelCheck` with the metrics of every mesh.
+   fields and kinds are errors: the JSON parser reports an unknown field or kind without a
+   path, an unsupported version is named, and a value that fails validation is named by
+   its JSON path ([errors](model.md#errors)). Validation returns a `ModelCheck` with the
+   metrics of every mesh.
 3. `caekit::solve` dispatches on the `Physics` variant to a domain solver. The solver
    returns a `Solution`: its method name, one `Convergence` per numerical stage, the
    conservation balances and the quantities.
@@ -59,6 +61,30 @@ caekit-mesh, caekit-numerics and caekit-types.
 The workspace also holds `docs/` as the unpublished package `caekit-docs`. Its only
 content is `doctests.rs`, which compiles the Rust examples of the Markdown pages.
 
+## Layers and their roles
+
+The library is the centre of CAEKit, not any of its interfaces. Each concern has one home,
+and the layers above a concern use it only through its public items.
+
+| Concern | Lives in | Holds | Never holds |
+| --- | --- | --- | --- |
+| Public API | `caekit`: `lib.rs`, `model.rs`, `result.rs` | `Model`, `ModelCheck`, `solve`, `RunReport`, the two schema versions | Host types such as files, Python objects or JavaScript values |
+| Physics dispatch and coupling | `caekit::solve`, `Physics` and `caekit::physics` | The choice of solver for a kind; cases that pass data between domains | Discretization or linear algebra of a single domain |
+| Domain solvers | `caekit-mechanics`, `caekit-thermal`, `caekit-fluids` | Validation, assembly, recovery and balances of one domain | A dependency on another domain crate |
+| Shared numerical methods | `caekit-numerics` | Sparse assembly, constrained systems, iterative solves, convergence records | Physics, units other than those the caller names |
+| Mesh and geometry | `caekit-mesh` | Line and tetrahedral meshes, regions, geometry revisions, metrics and quality | Physics |
+| Shared values | `caekit-types` | `Error`, `Output`, `Quantity`, `Balance`, `Pressure`, `MaterialSource`, `Solution` | Solvers |
+| Language bindings | `caekit-py`, `caekit-wasm` | Conversion between the host and the two JSON documents, error mapping | Physics or numerics |
+| Command line | `caekit-cli` | Arguments, file I/O, exit codes | Physics or numerics; a place in the dependencies of the library crates |
+| Verification and measurement | `caekit-conformance`, `caekit-bench`, `caekit-docs` | The conformance suite, the benchmark harness and the compiled documentation examples ([Crates](#crates)) | A place in the dependencies of the library crates |
+
+A surface can be added or removed without changing any report. A graphical interface
+would be a separate project built on the published packages, outside this repository
+([roadmap](ROADMAP.md#8-optional-graphical-interfaces)). Changes to this layering
+that are under consideration, such as a shared finite-element crate, a formats crate or a
+coupling layer, are items of the [roadmap](ROADMAP.md#priorities) and do not apply until a
+change implements them.
+
 ## Rules of the layering
 
 - **Dependencies point downward only.** A domain crate never depends on another domain
@@ -82,8 +108,9 @@ content is `doctests.rs`, which compiles the Rust examples of the Markdown pages
   (both debug builds on x86_64 Linux with rustc 1.97.0, the WASI one run by Node.js, compared with
   `caekit run` on every file in `examples/`). The mesh quality metric still uses `powf`,
   which the open decision on [deterministic math](ROADMAP.md#open-decisions) covers.
-- **Surfaces translate.** The command-line tool and the bindings convert between their
-  host and the two JSON documents and map errors. They contain no physics and no numerics.
+- **Surfaces translate.** The command-line tool, the bindings and any future graphical
+  interface convert between their host and the two JSON documents and map errors. They
+  contain no physics and no numerics.
 - **Validation comes before assembly.** A solver may rely on what `validate` established,
   and says so where it does. No model input may cause a panic.
 - **Errors name their origin.** `Error::InvalidModel` carries the JSON path of the field,

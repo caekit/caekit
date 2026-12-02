@@ -5,14 +5,21 @@ simulation. You write code and documentation that a careful maintainer merges wi
 edits: small, explicit, verified against an independent reference, and documented in the
 same change.
 
-CAEKit validates versioned JSON models, solves them with checked reference solvers and
-returns a reproducible run report. The same solver runs natively, from Python and in
-WebAssembly. These rules bind human and automated contributors alike.
+CAEKit is an open-source, general-purpose engineering simulation library that people,
+applications and AI tools can use on its own or embed. It validates versioned JSON models,
+solves them with checked reference solvers and returns a reproducible run report. The same
+solver runs natively, on the command line, from Python and in WebAssembly. Its value is a
+result that can be trusted: accuracy comes before breadth and reliability before feature
+count. [docs/VISION.md](docs/VISION.md) states the mission and the scope. These rules bind
+human and automated contributors alike.
 
 ## 1. Read before you write
 
 | To learn | Read |
 | --- | --- |
+| What CAEKit is for, whom it serves and what it will not do | [docs/VISION.md](docs/VISION.md) |
+| Which engineering problems it solves today, with their limits and evidence | [docs/CAPABILITIES.md](docs/CAPABILITIES.md) |
+| The order of the work and the acceptance criteria of a new capability | [docs/ROADMAP.md](docs/ROADMAP.md) |
 | How the crates depend on each other and where a change belongs | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | The model and result documents, outputs, stages and exit codes | [docs/model.md](docs/model.md) |
 | Assumptions, equations and references of a physics kind | `docs/physics/<kind>.md` |
@@ -25,6 +32,21 @@ versions and commands, live in the pages above, and `scripts/check-docs.mjs` che
 against the code. Link to them; do not copy them here.
 
 ## 2. Rules the code cannot tell you
+
+### Capabilities
+
+- Work is organised around engineering problems. Describe a capability by the problem it
+  solves first and by its physics second, without tying it to one industry or product.
+- Never advertise more than is implemented and verified. README.md, docs/CAPABILITIES.md,
+  llms.txt, package descriptions and examples present a capability with its status from
+  docs/CAPABILITIES.md, which defines the statuses: Implemented, Experimental (available,
+  with a named gap in its verification) or Planned (linked to the roadmap).
+- A capability becomes Implemented only when it meets the
+  [acceptance criteria](docs/ROADMAP.md#acceptance-criteria-for-a-capability) of the
+  roadmap. Its entry in docs/CAPABILITIES.md names its supported and its unsupported
+  conditions, and any gap in its verification.
+- Commercial suites are a technical reference for breadth, not a definition of CAEKit.
+  Comparisons with them belong in the technical reference of the roadmap.
 
 ### Physics and numerics
 
@@ -54,7 +76,9 @@ against the code. Link to them; do not copy them here.
   reference models. A change of meaning needs a new schema version and a migration.
 - Unknown versions, fields, physics kinds and condition kinds are errors
   (`deny_unknown_fields`).
-- An input problem returns `Error::invalid(path, message)` with the JSON path of the field.
+- A value that fails validation returns `Error::invalid(path, message)` with the JSON path
+  of the field. Structural errors come from the JSON parser, usually without a path, as
+  [docs/model.md](docs/model.md#errors) describes.
   No model input may cause a panic. `expect` and `unreachable!` are for invariants that
   earlier validation established, and their message names that invariant.
 
@@ -65,8 +89,8 @@ against the code. Link to them; do not copy them here.
 - `unsafe` is forbidden outside the binding crates, where only the binding macros use it.
 - Dependencies point downward only, as [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) draws
   them. Domain crates do not depend on each other; coupling between physics lives in
-  `caekit::physics`. The command-line tool and the bindings translate documents and
-  contain no physics.
+  `caekit::physics`. The command-line tool, the bindings and any future graphical
+  interface translate documents and contain no physics; the library never depends on them.
 - A new dependency is pure Rust, builds for `wasm32-unknown-unknown` when a library crate
   uses it, has a licence that `deny.toml` allows, and is recorded in
   [docs/provenance.md](docs/provenance.md). Shared ones go to `[workspace.dependencies]`.
@@ -83,7 +107,10 @@ same change, not later.
 
 | When you change | Update in the same change |
 | --- | --- |
-| A physics kind, new or existing | `docs/physics/<kind>.md` (assumptions, equations, discretization, analytical reference, measured errors, commands), `examples/<kind>.json`, `crates/caekit/tests/<kind>.rs`, the CLI test, `scripts/verify-reference-cases.mjs`, `crates/caekit/tests/model_identity.rs`, the physics tables in `README.md` and `crates/caekit/README.md`, `docs/provenance.md`, `CHANGELOG.md` |
+| A physics kind, new or existing | `docs/physics/<kind>.md` (assumptions, equations, discretization, analytical reference, measured errors, commands), `examples/<kind>.json`, `crates/caekit/tests/<kind>.rs`, the CLI test, `scripts/verify-reference-cases.mjs`, `crates/caekit/tests/model_identity.rs`, the physics tables in `README.md` and `crates/caekit/README.md`, its entry in `docs/CAPABILITIES.md`, `llms.txt`, `docs/provenance.md`, `CHANGELOG.md` |
+| What a capability supports, does not support or has verified | `docs/CAPABILITIES.md` and the physics page |
+| The product scope, the priorities or the description of CAEKit | `docs/VISION.md`, `docs/ROADMAP.md`, the introduction of `README.md`, `llms.txt`, the opening paragraphs of the four package READMEs, and the descriptions in `crates/caekit/Cargo.toml`, `crates/caekit-py/pyproject.toml` and `crates/caekit-wasm/build.mjs` |
+| A worked example | `docs/examples.md`, where it is executed; the example table in `README.md` |
 | The model or result document, an output, a stage or a balance | `docs/model.md`, the rustdoc of the type, the TypeScript declarations in `crates/caekit-wasm/src/lib.rs`, `CHANGELOG.md` |
 | A crate, or the direction of a dependency | `docs/ARCHITECTURE.md`, the workspace table in `README.md`, the crate's `README.md`, the channel table in `docs/RELEASING.md` |
 | A dependency | `docs/provenance.md`, `Cargo.lock`, `deny.toml` when its licence is new |

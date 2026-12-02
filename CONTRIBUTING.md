@@ -21,6 +21,14 @@ node scripts/check-docs.mjs
 reproduces it. Use the narrowest command while you iterate, for example
 `cargo test --locked -p caekit --test heat_conduction`.
 
+## What to work on
+
+CAEKit grows by engineering problems, not by feature count. [docs/ROADMAP.md](docs/ROADMAP.md)
+orders the work by priority, and [docs/CAPABILITIES.md](docs/CAPABILITIES.md) says what
+exists, including known verification gaps that are good first contributions. A new
+capability starts as a roadmap proposal that names the problem it solves and meets the
+[acceptance criteria](docs/ROADMAP.md#acceptance-criteria-for-a-capability).
+
 ## What a change contains
 
 - **A reference.** New or changed physics is compared with an analytical solution that

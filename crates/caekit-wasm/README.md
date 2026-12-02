@@ -1,7 +1,7 @@
 # caekit-wasm
 
-WebAssembly build of [CAEKit](https://github.com/caekit/caekit), a Rust project for
-open-source multiphysics engineering simulation, for Node.js and browsers. A model is a
+WebAssembly build of [CAEKit](https://github.com/caekit/caekit), an open-source,
+embeddable engineering simulation library, for Node.js and browsers. A model is a
 versioned JSON document. `solve` validates it, runs the reference double-precision solver
 and returns the run report, with convergence evidence and conservation balances, as a
 plain object.
@@ -56,14 +56,17 @@ console.log(`extension ${extension.toExponential(3)} m, solver ${report.executio
 ```
 
 `solve` and `check` accept the model as JSON text, as a `Uint8Array` of UTF-8 JSON or as
-the parsed object. An invalid model throws an error with `name === "CaekitError"`,
-`kind === "invalid_model"` and the path of the offending field. A run that stops without
+the parsed object. An invalid model throws an error with `name === "CaekitError"` and
+`kind === "invalid_model"`. A value that fails validation is named by its JSON path;
+a structural error, such as an unknown field or a wrong type, is reported by the JSON parser, usually without a path ([errors](https://github.com/caekit/caekit/blob/master/docs/model.md#errors)). A run that stops without
 convergence is returned, not thrown: read `report.stop_reason`. TypeScript declarations
 of the report are included.
 
 ## Documentation
 
 - [WebAssembly reference](https://github.com/caekit/caekit/blob/master/docs/wasm.md)
+- [Capabilities: problems solved, limits and evidence](https://github.com/caekit/caekit/blob/master/docs/CAPABILITIES.md)
+- [Worked examples](https://github.com/caekit/caekit/blob/master/docs/examples.md)
 - [Model and result format](https://github.com/caekit/caekit/blob/master/docs/model.md)
 - [Physics cases and their analytical references](https://github.com/caekit/caekit/tree/master/docs/physics)
 - [Changelog](https://github.com/caekit/caekit/blob/master/CHANGELOG.md)

@@ -63,7 +63,8 @@ def check(model: ModelInput) -> dict[str, Any]:
     """Validate a model and return its schema version and mesh metrics.
 
     Raises `InvalidModelError` when the model is not valid JSON, uses an unsupported
-    schema version or fails validation; the message names the offending field.
+    schema version or fails validation; the message locates the problem as
+    docs/model.md (Errors) describes.
     """
     return json.loads(check_json(_document(model)))
 

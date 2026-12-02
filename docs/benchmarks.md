@@ -1,6 +1,6 @@
 # Benchmarks
 
-`caekit-bench` measures the reference path on model files. The [roadmap](ROADMAP.md#priority)
+`caekit-bench` measures the reference path on model files. The [roadmap](ROADMAP.md#priorities)
 puts accuracy first and speed second, and this page is where measured speed is recorded.
 [AGENTS.md section 4](../AGENTS.md#4-evidence) says what a recorded figure must state.
 
@@ -92,7 +92,7 @@ Two conclusions follow:
 - The reference models solve in about 9 to 120 µs, which is comparable to the time it takes
   to parse them, so the solve does not dominate what is measured. Speed decisions, such as
   when the direct solver needs its supernodal stage, need larger benchmark models.
-  [Phase 1 of the roadmap](ROADMAP.md#phase-1-architecture-numerics-elements-and-interop)
+  [Priority 1 of the roadmap](ROADMAP.md#1-mature-and-verify-existing-capabilities)
   lists them.
 
 ## Recording a result
@@ -101,4 +101,4 @@ Two conclusions follow:
 - For a change that is meant to be faster, measure the version before and after it on the
   same machine, and give both tables.
 - A change that slows a recorded benchmark states the measured cost and the reason
-  ([Priority](ROADMAP.md#priority)).
+  ([Priorities](ROADMAP.md#priorities)).

@@ -11,7 +11,9 @@ version 1 of the model document keeps its meaning across all of them.
 ### Added
 
 - Versioned model document (schema version 1) with strict decoding: unknown versions,
-  fields, physics kinds and condition kinds are errors that name the path of the field.
+  fields, physics kinds and condition kinds are errors. A value that fails validation is
+  named by its JSON path; a structural error is reported by the JSON parser without a
+  path.
 - Run report (schema version 1) with the SHA-256 identity of the typed model, mesh
   metrics, execution record, convergence evidence with a recomputed true residual, signed
   conservation balances and the requested quantities with units and sample positions.
@@ -40,5 +42,26 @@ version 1 of the model document keeps its meaning across all of them.
   routines, and it tests the Jacobi-preconditioned conjugate gradient on the generated
   families G1 to G9 natively and under WASI. The criteria, problems and measured figures
   are in `docs/conformance.md`.
+- Documentation for evaluating and adopting CAEKit: `docs/VISION.md` (mission, users,
+  scope and non-goals), `docs/CAPABILITIES.md` (the engineering problems solved today with
+  their inputs, outputs, supported and unsupported conditions and verification evidence,
+  and what is planned; `elastic_solid` is listed as experimental until its error in
+  bending is measured), `docs/examples.md` (worked examples in Rust, Python and
+  JavaScript, each checked against a closed-form value and executed by the tests, and a
+  shell batch script whose exit codes the command-line tests cover) and
+  `llms.txt`, an index of the documentation for AI tools.
+- `scripts/check-docs.mjs` fails when a physics kind lacks a status row or a section that
+  links its physics page in `docs/CAPABILITIES.md`, or an entry in `llms.txt` that links
+  its physics page; when either file names a kind that does not exist; and when a link of
+  `llms.txt` names a missing file or heading.
+
+### Changed
+
+- The README and the package descriptions present CAEKit as a general-purpose, embeddable
+  engineering simulation library, organised by the engineering problems it solves.
+- `docs/ROADMAP.md` is ordered by eight priorities, from maturing the existing capabilities
+  to optional graphical interfaces, with acceptance criteria for every new capability. The
+  comparison with a commercial suite moved to a technical reference section. No decision,
+  prerequisite or open decision was dropped.
 
 [Unreleased]: https://github.com/caekit/caekit/commits/master
