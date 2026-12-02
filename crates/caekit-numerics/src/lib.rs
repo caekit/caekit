@@ -4,9 +4,14 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+mod direct;
 mod ordering;
 mod symbolic;
 
+pub use direct::{
+    ACCEPTANCE_THRESHOLD, FactorizationError, LdltFactorization, MAX_REFINEMENT_STEPS,
+    RefinedSolution, UNIT_ROUNDOFF,
+};
 pub use ordering::{InvalidStructure, Permutation, SymmetricPattern, approximate_minimum_degree};
 pub use symbolic::SymbolicFactorization;
 
@@ -111,12 +116,14 @@ pub enum StopReason {
 pub struct Convergence {
     /// Name of the stage, chosen by the calling solver, for example `solid_heat_conduction`.
     pub stage: String,
-    /// Identifier of the iterative method, for example `jacobi_preconditioned_conjugate_gradient`.
+    /// Identifier of the method, for example `jacobi_preconditioned_conjugate_gradient` or
+    /// `simplicial_ldlt`.
     pub algorithm: String,
     /// Why the stage stopped.
     pub stop_reason: StopReason,
     /// Number of iterations carried out; zero when the initial residual already met the threshold
-    /// or the stage broke down before iterating.
+    /// or the stage broke down before iterating. For a direct solve, the number of refinement
+    /// steps after the initial solve.
     pub iterations: usize,
     /// Unit of the residual norms and of the threshold, as text, for example `W`, `N` or `Pa`.
     pub residual_unit: String,
@@ -126,7 +133,8 @@ pub struct Convergence {
     pub residual_threshold: Option<f64>,
     /// Residual norm before the first iteration, followed by the norm after each iteration that
     /// produced a finite one. In the conjugate gradient solve the later entries are norms of the
-    /// recursively updated residual, which can drift from `b − A x`.
+    /// recursively updated residual, which can drift from `b − A x`. For a direct solve, the
+    /// norm of `b − A x` after the initial solve and after each refinement step.
     pub residual_l2_history: Vec<f64>,
     /// Residual norm evaluated directly from the returned iterate, `‖b − A x‖₂` for a linear solve.
     /// `None` (JSON `null`) when it was not evaluated or is not finite.
@@ -135,6 +143,45 @@ pub struct Convergence {
     /// absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostic: Option<String>,
+    /// For a direct solve that stopped at a pivot of `D` that was zero, negative or not finite:
+    /// the zero-based row of the solved system that the pivot belongs to, in the numbering of
+    /// the system, not of the elimination order. The key is omitted from JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot_breakdown_row: Option<usize>,
+    /// For a direct solve whose factorization completed: the estimate of the reciprocal
+    /// condition number in the 1-norm of the symmetrically equilibrated matrix `S A S`,
+    /// `S = diag(1/√aᵢᵢ)`, dimensionless. The estimate of the norm of the inverse is a lower
+    /// bound, so this is an upper bound of the true value; a value below 2⁻⁵³ refuses the solve.
+    /// The key is omitted from JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reciprocal_condition_estimate: Option<f64>,
+    /// For a direct solve that produced an answer: the componentwise backward error
+    /// `maxᵢ |b − A x|ᵢ / (|A| |x| + |b|)ᵢ` of the returned vector, dimensionless, recomputed
+    /// from every stored entry of the matrix. The key is omitted from JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub componentwise_backward_error: Option<f64>,
+}
+
+impl Convergence {
+    /// A record of a stage that has not yet run: [`StopReason::NumericalBreakdown`], zero
+    /// iterations, no threshold, no residuals and no optional field. A solver fills it in as it
+    /// proceeds, so a stage that stops early keeps the evidence gathered up to that point.
+    pub fn new(stage: &str, algorithm: &str, residual_unit: &str) -> Self {
+        Self {
+            stage: stage.to_owned(),
+            algorithm: algorithm.to_owned(),
+            stop_reason: StopReason::NumericalBreakdown,
+            iterations: 0,
+            residual_unit: residual_unit.to_owned(),
+            residual_threshold: None,
+            residual_l2_history: Vec::new(),
+            final_true_residual_l2: None,
+            diagnostic: None,
+            pivot_breakdown_row: None,
+            reciprocal_condition_estimate: None,
+            componentwise_backward_error: None,
+        }
+    }
 }
 
 /// Sparse triplet accumulation with deterministic row and column ordering.
@@ -147,7 +194,7 @@ pub struct Convergence {
 /// which leaves the product with any finite vector unchanged, because `0.0 * x` is a zero for
 /// every finite `x`.
 pub struct SparseAssembly {
-    rows: Vec<BTreeMap<usize, f64>>,
+    pub(crate) rows: Vec<BTreeMap<usize, f64>>,
     invalid: bool,
 }
 
@@ -201,17 +248,11 @@ impl SparseAssembly {
         stage: &str,
         residual_unit: &str,
     ) -> (Vec<f64>, Convergence) {
-        let stats = Convergence {
-            stage: stage.to_owned(),
-            algorithm: "jacobi_preconditioned_conjugate_gradient".to_owned(),
-            stop_reason: StopReason::NumericalBreakdown,
-            iterations: 0,
-            residual_unit: residual_unit.to_owned(),
-            residual_threshold: None,
-            residual_l2_history: Vec::new(),
-            final_true_residual_l2: None,
-            diagnostic: None,
-        };
+        let stats = Convergence::new(
+            stage,
+            "jacobi_preconditioned_conjugate_gradient",
+            residual_unit,
+        );
         if self.invalid || rhs.len() != self.rows.len() || settings.validate().is_err() {
             return (vec![0.0; self.rows.len()], stats);
         }

@@ -1,7 +1,8 @@
 # Core conformance suite
 
-> **Status: accepted; the generated tier is implemented for the conjugate gradient and for
-> the ordering and symbolic analysis of the direct solver ([3b](#3b-ordering-and-symbolic-analysis)).** The
+> **Status: accepted; the generated tier is implemented for the conjugate gradient, for the
+> ordering and symbolic analysis of the direct solver ([3b](#3b-ordering-and-symbolic-analysis))
+> and for its simplicial LDLᵀ ([3c](#3c-simplicial-ldl-factorization)).** The
 > maintainer took the decisions of [section 5](#5-decisions) on 30 November 2026, each as
 > recommended, and they are recorded in
 > [ROADMAP.md, Decisions taken](ROADMAP.md#decisions-taken). The crate
@@ -167,8 +168,8 @@ set is SPD with a positive diagonal **and** known convergence within the iterati
 | C11 across platforms | The golden SHA-256 of the problem, of the solution and of the whole run (solution and convergence record) of every must-solve run above is bitwise equal natively and under wasm32-wasip1 [T] | Equal | every file |
 
 The CG iteration bound ⌈½√κ ln(2/ε)⌉ applies to the A-norm error, not to the residual, so it
-is not a gate. Rows for LDLᵀ and LU are written test-first and turn on as each solver lands.
-The criteria they need (C1, C3, C4, C5, C6, C8, C9 and C10) are implemented and tested on
+is not a gate. The rows of LDLᵀ are in [3c](#3c-simplicial-ldl-factorization); those of LU turn on when it
+lands. The criteria they need (C1, C3, C4, C5, C6, C8, C9 and C10) are implemented and tested on
 hand-derived values in `criteria`, and the harness judges a direct solver with
 `SolverKind::Direct` (`harness`).
 
@@ -190,7 +191,45 @@ structural pattern of decision 6. The reference is `symbolic::eliminate`, which 
 The file takes 2.0 s natively and 6.9 s under WASI, debug (libtest's own times; Intel Xeon
 2.10 GHz VM, 4 logical CPUs, rustc 1.97.0, Node.js from this environment), within the CI tier of
 [section 2](#2-problem-classes-and-tiers). Its timings and those of larger matrices are in
-[benchmarks.md](benchmarks.md#ordering-and-symbolic-analysis).
+[benchmarks.md](benchmarks.md#direct-solver).
+
+## 3c. Simplicial LDL factorization
+
+`SparseAssembly::solve_direct` of `caekit-numerics` factors `P A Pᵀ = L D Lᵀ` without
+pivoting, in the approximate minimum degree order, refines the answer by the rule of C10,
+estimates RCOND and accepts the answer only when its componentwise ratio (C3) is below
+THRESH. Otherwise it refuses with `NumericalBreakdown`, a diagnostic and no field. The
+harness runs it as `harness::Ldlt` in two orders: the approximate minimum degree order that
+models will use, and the natural order, in which a zero pivot appears where elimination
+without pivoting meets it, the index that `Problem::singular_pivot` predicts (C8). The tests
+are in `tests/ldlt.rs`.
+
+| Problem | Measured outcome | Suite verdict |
+|---|---|---|
+| G1 and G3 at k = 4, 8; G2 1D k = 8, 32, 2D k = 16, 3D k = 8; G4 k = 4; G9 arrowhead, path, binary tree and scrambled band at n = 7, 64, 200; scaled Hilbert n = 4, 6, 8, 10, 12; badly scaled 2×2; each in both orders | Converged; C1, C2, C3, C12, and C5 where RCOND is exact, by the harness; C10 on the backward errors of the refinement; C4 below THRESH wherever the reference product costs at most 2·10⁵ (Σ (cⱼ+1)² over the columns of L) [T]. Componentwise ratios from 0 to 0.29, with at most 2 refinement steps [T, read] | Verified answer |
+| G1 and G3 at k = 16, G4 at k = 8, both orders, C4 on every factor | As above; 47 s in release (`--ignored`) [T, local] | Verified answer |
+| G2 shifted, (k, p) = (8, 1), (16, 4), (32, 5) | Negative pivot at rows 4, 2 and 4 in both orders [T] | Refusal |
+| G5 KKT k = 3, also with a duplicated constraint | The minimum degree order eliminates the multiplier row 64 first and meets its zero diagonal; the natural order reaches it after the 64 vertex rows with a negative pivot, −81.9 [T; value T, read] | Refusal |
+| 2×2 indefinite, diagonal indefinite, −I, saddle | Negative pivot at rows 1, 1, 0 and 1 [T] | Refusal |
+| G7 path Neumann k = 4, 8, consistent and inconsistent b | Pivot exactly 0 at row k − 1: the entries are integers [T] | Refusal |
+| G7 Kuhn Neumann k = 4 | Every pivot positive, the last a rounding residue; RCOND estimate 2.1e-17 (minimum degree) and 7.0e-18 (natural) < 2⁻⁵³ [T; values T, read] | Refusal |
+| Scaled Hilbert n = 14, 16, 18 | Refused by a nonpositive pivot or an RCOND estimate below 2⁻⁵³ (9.0e-19 at n = 14) [T; value T, read]. At n = 12 the estimate is 1.111e-16, just above 2⁻⁵³ ≈ 1.110e-16, and the answer is verified | Refusal |
+| Nonsymmetric 2×2 [[2, 1], [−1, 2]] | The factorization reads the lower triangle, so it factors [[2, −1], [−1, 2]]; ω = 0.45 against the whole matrix refuses the answer [T; value T, read] | Refusal |
+| C8 in natural order: empty row and column (4 cases), zeroed columns First, Last and FromMiddle on G2 1D k = 8 and 3D k = 3, singular [[1, 1], [1, 1]] | Breakdown at the predicted pivot, checked by the harness [T] | Refusal at the right pivot |
+| C11 | Golden run digests of G1 k = 8, G2 2D k = 16, G4 k = 4 and Hilbert n = 10 in the minimum degree order, bitwise equal natively and under wasm32-wasip1 [T] | Equal |
+
+- **RCOND of the equilibrated matrix.** Decision 4 refuses a solve with RCOND < ε. The
+  estimate (Hager 1984, Higham 1988) is taken for `S A S` with `S = diag(1/√aᵢᵢ)`, as LAPACK
+  DPOSVX reports it after equilibration. Measured reason: the badly scaled 2×2 has the unscaled
+  RCOND 1023/(2⁴⁰ + 1)² ≈ 8.5e-22, which would refuse it, but its equilibrated estimate is
+  0.94, and the factorization solves it with ω = 0 and passes C5 with that exact RCOND [T; values
+  T, read].
+- **C8 depends on the order.** `singular_pivot` is the first zero pivot of elimination in the
+  natural order, so C8 is checked in that order. In the minimum degree order the record still
+  names the row of the system whose pivot failed, in the numbering of the system.
+- **Time.** The CI tier of the file takes 1.0 s natively and 2.6 s under WASI, debug
+  (libtest's own times; Intel Xeon 2.10 GHz VM, 4 logical CPUs, rustc 1.97.0, Node.js from
+  this environment).
 
 ## 4. Where it lives
 
@@ -200,8 +239,8 @@ The file takes 2.0 s natively and 6.9 s under WASI, debug (libtest's own times; 
 | Mesh conformance (valid blocks pass, single faults fail with the JSON path of the field, no panic) | `tests/mesh_conformance.rs`, the first tests of caekit-mesh. They found that region errors did not name the field, which is fixed. The cell volumes of the valid blocks sum to 1 within a bound derived per mesh (at most 104ε for k ≤ 4; worst measured error 26ε) [T] | Uses `generate::mesh::unit_cube` |
 | Collection matrices | `scripts/fetch-matrices.mjs`: pinned SHA-256 manifest, gitignored cache, loud failure on mismatch; read by `#[ignore]` local tests | run-wasi.mjs preopens only `examples/` and passes no environment [V], so these cannot run in WASI CI unless embedded |
 | Golden hashes | Committed constants next to the test that checks them, each with the rule that it changes only with a stated reason | Bitwise equal natively and under WASI |
-| Matrix-level timings | `caekit-bench --ordering` times the ordering and the symbolic analysis on generated matrices of this crate ([benchmarks.md](benchmarks.md#ordering-and-symbolic-analysis)); the numeric stages follow as they land | Speed is compared only after accuracy passes |
-| Direct-solver stop reasons | A new `StopReason` variant (or stage record) is additive, so update docs/model.md, the TypeScript declarations and CHANGELOG [V]. `harness::Run` already carries the breakdown pivot that C8 checks | Follows the ROADMAP decision on [stage verification records](ROADMAP.md#decisions-taken), which settled the open decision "Convergence of non-iterative stages" |
+| Matrix-level timings | `caekit-bench --direct` times every stage of the direct solver on generated matrices of this crate ([benchmarks.md](benchmarks.md#direct-solver)) | Speed is compared only after accuracy passes |
+| Direct-solver stop reasons | `NumericalBreakdown`, with the optional record fields `pivot_breakdown_row`, `reciprocal_condition_estimate` and `componentwise_backward_error` ([model.md](model.md#numerical-stages)). `harness::Ldlt` passes the pivot row to `harness::Run` for C8 | Follows the ROADMAP decision on [stage verification records](ROADMAP.md#decisions-taken), which settled the open decision "Convergence of non-iterative stages" |
 
 ## 5. Decisions
 
@@ -210,13 +249,13 @@ Decided on 30 November 2026, each as the research run recommended.
 1. **THRESH**: adopt LAPACK's 30 for C1, C3, C4 and C5, citing dtest.in. *Decided: yes.*
 2. **CG gate**: C2 with rtol plus C12; C1/C5 only as a cond·η check. *Decided: yes.*
 3. **Componentwise ω**: a gate for direct solvers, report-only for iterative ones. *Decided: yes*, with row nnz + 1 in the guard documented as a CAEKit adaptation.
-4. **Near-singular result (RCOND < ε)**: refuse, or return x with a flag as DGESVX does? *Decided: refuse with no field*, which matches AGENTS.md "never return a field from an unconverged stage".
+4. **Near-singular result (RCOND < ε)**: refuse, or return x with a flag as DGESVX does? *Decided: refuse with no field*, which matches AGENTS.md "never return a field from an unconverged stage". RCOND is that of the equilibrated matrix ([3c](#3c-simplicial-ldl-factorization)).
 5. **Determinism oracle**: SHA-256 golden hashes, bitwise native = WASI, for polynomial and generated problems only. Trigonometric MMS uses a tolerance. *Decided: yes.*
 6. **Symbolic pattern**: structural element graph or numeric nonzeros? *Decided: structural*. It keeps the pattern independent of values and of cancellation, and suits the scaling test. The research run assumed this needed a change to assembly storage; it does not, because `SparseAssembly` already keeps every added position.
 7. **Collection matrices**: the CI list in §2b (about 21 matrices). Download at test time only as a pinned cache fill; mirror the CI set as a release asset with CC-BY attribution and a NOTICE; never inside a published crate. *Decided: yes*, once `sparse.tamu.edu` is allowed so the manifest can be computed.
 8. **NAFEMS**: cite test numbers and target values, re-derive geometry, generate our own meshes, copy nothing (NAFEMS reuse terms unknown; FeenoX is GPL). Start with T4 and the patch/Lamé cases; LE1 and LE10 after stress recovery exists. Ask legal about quoting targets. *Decided: this order.*
 9. **Collection results vs roadmap**: the roadmap's CG-agreement criterion covers only CAEKit reference models, and step 5 is decided by script-generated benchmark models. Keep collection matrices informative unless ROADMAP.md is changed. *Decided: no roadmap change now.*
-10. **CI sizes**: fix them only after measuring CAEKit's own AMD fill and WASI time. Start with G1 k ≤ 16 and the §2b CI list. *Decided: measure first.* The AMD fill and the WASI time of the ordering at k ≤ 16 are now measured ([3b](#3b-ordering-and-symbolic-analysis)); those of the factorization follow with it.
+10. **CI sizes**: fix them only after measuring CAEKit's own AMD fill and WASI time. Start with G1 k ≤ 16 and the §2b CI list. *Decided: measure first.* The AMD fill and the WASI time of the ordering at k ≤ 16 are measured ([3b](#3b-ordering-and-symbolic-analysis)). The factorization keeps the CI tier at k ≤ 8 and moves k = 16 to the local tier, because its natural-order run and C4 at k = 16 take minutes in debug ([3c](#3c-simplicial-ldl-factorization)).
 11. **ROADMAP licence note**: name SuiteSparse LDL (LGPL-2.1+) next to CSparse. AMD, CAMD and COLAMD are BSD-3; faer 0.24.4 is MIT [V]. *Decided: yes.*
 
 ## 6. Sources
@@ -237,8 +276,9 @@ Decided on 30 November 2026, each as the research run recommended.
    manifest can be computed (decision 7).
 2. The direct solver is developed against the suite, in the order of
    [priority 1](ROADMAP.md#1-numerical-core-maturation). The ordering and the symbolic
-   analysis pass C7 ([3b](#3b-ordering-and-symbolic-analysis)); LDLᵀ is next. Its rows turn
-   from honest refusal into verified answers, and C4, C6, C7 and C8 run on its factors.
+   analysis pass C7 ([3b](#3b-ordering-and-symbolic-analysis)), and simplicial LDLᵀ passes C1
+   to C5, C8, C10 and C11 ([3c](#3c-simplicial-ldl-factorization)). Pivoting for symmetric indefinite
+   systems is next; C6 runs on its factors.
 3. The FE benchmarks of [section 2c](#2c-fe-discretization-benchmarks) beyond the patch
    tests and the G4 nodal order study, and the remaining **[D]** figures (the research
    run's minimum-degree fill and timings), are re-measured when the suite first needs them.

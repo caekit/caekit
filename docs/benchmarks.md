@@ -1,8 +1,7 @@
 # Benchmarks
 
-`caekit-bench` measures the reference path on model files, and with `--ordering` the
-structural steps of the sparse direct solver on generated matrices
-([below](#ordering-and-symbolic-analysis)). The [roadmap](ROADMAP.md#priorities)
+`caekit-bench` measures the reference path on model files, and with `--direct` the stages
+of the sparse direct solver on generated matrices ([below](#direct-solver)). The [roadmap](ROADMAP.md#priorities)
 puts accuracy first and speed second, and this page is where measured speed is recorded.
 [AGENTS.md section 4](../AGENTS.md#4-evidence) says what a recorded figure must state.
 
@@ -14,7 +13,7 @@ From the repository root:
 cargo run --release --locked -p caekit-bench
 cargo run --release --locked -p caekit-bench -- --repeat 50 --warmup 5 examples/elastic_solid.json
 cargo run --release --locked -p caekit-bench -- --json
-cargo run --release --locked -p caekit-bench -- --ordering
+cargo run --release --locked -p caekit-bench -- --direct
 ```
 
 | Option | Meaning |
@@ -22,7 +21,7 @@ cargo run --release --locked -p caekit-bench -- --ordering
 | `--repeat N` | Timed repetitions per model; default 20, at least 1 |
 | `--warmup N` | Untimed repetitions before them; default 3, may be 0 |
 | `--json` | Write the result as a JSON document instead of a Markdown table |
-| `--ordering` | Measure the [ordering and symbolic analysis](#ordering-and-symbolic-analysis) of generated matrices instead of model files; case names may follow |
+| `--direct` | Measure the [stages of the direct solver](#direct-solver) on generated matrices instead of model files; case names may follow |
 | `--help` | Print the usage |
 
 Without model files, it measures every `.json` file of `examples/` in name order. The
@@ -99,49 +98,63 @@ Two conclusions follow:
   [Priority 2 of the roadmap](ROADMAP.md#2-verification-and-benchmarking)
   lists them.
 
-## Ordering and symbolic analysis
+## Direct solver
 
-`caekit-bench --ordering` measures the first stage of the in-house direct solver
+`caekit-bench --direct` measures the stages of the in-house sparse direct solver
 ([roadmap, priority 1](ROADMAP.md#1-numerical-core-maturation)) on generated matrices of the
 [conformance suite](conformance.md#2a-generated-families-no-data-no-licence-all-reference-answers-derived),
-because no model uses the direct solver yet. Each case runs in its own process, as a model
-does. Per repetition, from a `SparseAssembly` built before timing starts, it times three
-steps:
+because no model uses the direct solver yet. Every matrix is symmetric positive definite: the
+boundary vertices are fixed. Each case runs in its own process, as a model does. Per
+repetition, from `SparseAssembly` copies built before timing starts, with the right-hand side
+`A 1`, it times six steps:
 
 | Step | What is timed |
 | --- | --- |
 | Pattern | `SparseAssembly::pattern`: the symmetrized structural pattern |
 | Order | `approximate_minimum_degree` on that pattern |
 | Analyze | `SymbolicFactorization::analyze`: elimination tree and column counts |
+| Factor | `LdltFactorization::factor`, which repeats the pattern and the analysis |
+| Refine | `LdltFactorization::solve_refined`: the solve and its refinement |
+| `solve_direct` | The whole `SparseAssembly::solve_direct`: every step above, the condition estimate and the acceptance |
 
-Every repetition must give the same ordering and factor structure; a difference is an
-error. The entries of L are deterministic and equal the golden values of
-`crates/caekit-conformance/tests/ordering.rs`, so they show a change of the ordering
-independently of the clock. The JSON document (`--ordering --json`) has its own
-`schema_version` 1 and lists `cases` instead of `models`.
+Every repetition must give the same factor and answer, the separate steps must agree with
+`solve_direct`, and `solve_direct` must converge; anything else is an error. The entries of L
+and the refinement steps are deterministic, so they show a change of work independently of
+the clock; the entries of L equal the golden values of
+`crates/caekit-conformance/tests/ordering.rs` where both exist. The JSON document
+(`--direct --json`) has its own `schema_version` 1 and lists `cases` instead of `models`.
 
-Measured on 2026-12-02 with the change that adds the ordering, on top of commit `b2cb247`,
-with `cargo run --release --locked -p caekit-bench -- --ordering` (20 timed repetitions after
-3 warm-up runs). Release profile, rustc 1.97.0 (2d8144b78 2026-07-07). The machine was a
-shared cloud virtual machine: Intel Xeon Processor @ 2.10GHz, 4 logical CPUs available and 1
-used, Ubuntu 24.04.5 LTS, Linux kernel 6.18.44.
+Measured on 2026-12-02 with the change that adds the LDLᵀ factorization, on top of commit
+`899c5ff`, with `cargo run --release --locked -p caekit-bench -- --direct` (20 timed
+repetitions after 3 warm-up runs). Release profile, rustc 1.97.0 (2d8144b78 2026-07-07). The
+machine was a shared cloud virtual machine: Intel Xeon Processor @ 2.10GHz, 4 logical CPUs
+available and 1 used, Ubuntu 24.04.5 LTS, Linux kernel 6.18.44.
 
-| Case | Rows | Edges of A | Entries of L below the diagonal | Pattern | Order | Analyze | Peak resident memory of the process |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| G1 Kuhn Laplacian, k = 16 (`g1-k16`) | 3375 | 21014 | 404731 | 3.00 ms (2.71 ms) | 9.31 ms (8.95 ms) | 2.07 ms (2.02 ms) | 17.5 MiB |
-| G1 Kuhn Laplacian, k = 32 (`g1-k32`) | 29791 | 197190 | 12552726 | 36.1 ms (33.6 ms) | 104 ms (98.4 ms) | 49.0 ms (47.3 ms) | 116.1 MiB |
-| G3 five-tet Laplacian, k = 16 (`g3-k16`) | 3375 | 18270 | 211246 | 2.89 ms (2.34 ms) | 11.0 ms (9.27 ms) | 1.35 ms (1.22 ms) | 14.8 MiB |
-| G3 five-tet Laplacian, k = 32 (`g3-k32`) | 29791 | 170190 | 6860651 | 27.7 ms (26.4 ms) | 117 ms (112 ms) | 28.9 ms (28.5 ms) | 92.7 MiB |
-| G2 7-point Laplacian, k = 16 (`g2-3d-k16`) | 4096 | 11520 | 285515 | 1.55 ms (1.49 ms) | 12.4 ms (12.1 ms) | 1.32 ms (1.27 ms) | 6.6 MiB |
-| G2 7-point Laplacian, k = 32 (`g2-3d-k32`) | 32768 | 95232 | 7574286 | 14.9 ms (14.0 ms) | 138 ms (122 ms) | 30.8 ms (28.8 ms) | 30.5 MiB |
-| G4 free elastic stiffness, k = 16 (`g4-k16`) | 14739 | 293955 | 7069920 | 62.1 ms (56.8 ms) | 22.0 ms (20.9 ms) | 27.3 ms (26.9 ms) | 107.4 MiB |
+| Case | Rows | Edges of A | Entries of L below the diagonal | Refinement steps | Pattern | Order | Analyze | Factor | Refine | `solve_direct` | Peak resident memory of the process |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| G1 Kuhn Laplacian, k = 16 (`g1-k16`) | 3375 | 21014 | 404731 | 2 | 3.02 ms (2.77 ms) | 8.89 ms (8.15 ms) | 2.04 ms (1.74 ms) | 66.7 ms (59.8 ms) | 3.43 ms (2.94 ms) | 96.1 ms (81.0 ms) | 32.7 MiB |
+| G1 Kuhn Laplacian, k = 24 (`g1-k24`) | 12167 | 78958 | 3026346 | 2 | 13.1 ms (11.4 ms) | 38.1 ms (33.6 ms) | 12.3 ms (11.5 ms) | 1.38 s (1.06 s) | 34.6 ms (27.6 ms) | 1.45 s (1.20 s) | 181.9 MiB |
+| G3 five-tet Laplacian, k = 16 (`g3-k16`) | 3375 | 18270 | 211246 | 2 | 2.57 ms (2.36 ms) | 9.75 ms (8.78 ms) | 1.28 ms (1.17 ms) | 34.0 ms (28.9 ms) | 2.15 ms (1.89 ms) | 51.2 ms (44.7 ms) | 23.4 MiB |
+| G3 five-tet Laplacian, k = 24 (`g3-k24`) | 12167 | 68310 | 1660666 | 2 | 10.3 ms (9.88 ms) | 39.7 ms (36.5 ms) | 7.35 ms (6.72 ms) | 578 ms (521 ms) | 14.0 ms (13.2 ms) | 707 ms (592 ms) | 116.9 MiB |
+| G2 7-point Laplacian, k = 16 (`g2-3d-k16`) | 4096 | 11520 | 285515 | 2 | 1.73 ms (1.44 ms) | 12.3 ms (11.2 ms) | 1.28 ms (1.25 ms) | 45.2 ms (37.8 ms) | 2.14 ms (1.94 ms) | 62.4 ms (55.0 ms) | 21.9 MiB |
+| G2 7-point Laplacian, k = 24 (`g2-3d-k24`) | 13824 | 39744 | 2041464 | 2 | 5.94 ms (5.42 ms) | 45.7 ms (42.9 ms) | 8.26 ms (7.31 ms) | 879 ms (728 ms) | 17.1 ms (15.4 ms) | 936 ms (785 ms) | 118.3 MiB |
+| G4 elastic stiffness, k = 8 (`g4-k8`) | 1029 | 17715 | 97554 | 2 | 2.42 ms (2.24 ms) | 1.25 ms (1.16 ms) | 624 µs (520 µs) | 11.6 ms (10.2 ms) | 833 µs (780 µs) | 17.8 ms (16.0 ms) | 16.3 MiB |
+| G4 elastic stiffness, k = 12 (`g4-k12`) | 3993 | 75363 | 867507 | 2 | 11.4 ms (10.6 ms) | 5.39 ms (4.72 ms) | 3.77 ms (3.46 ms) | 210 ms (197 ms) | 8.55 ms (7.94 ms) | 254 ms (231 ms) | 80.7 MiB |
 
-- The peak memory includes generating the matrix in the same process; G1, G3 and G4 build a
-  tetrahedral mesh first, G2 does not.
+- The factorization takes the largest share in every case and grows with the entries of L:
+  G1 at k = 24 has 3.0 million and factors in 1.38 s.
+- The peak memory includes generating the matrix and both assemblies in the same process;
+  G1, G3 and G4 build a tetrahedral mesh first, G2 does not.
 - G4 has three unknowns per vertex. The ordering merges them into supervariables, so it
-  orders 14739 rows faster than G1 orders 3375.
-- The time noise of [the reference models](#how-far-these-times-can-be-trusted) applies here
-  too; the entries of L do not move.
+  orders faster than a Laplacian of the same number of rows.
+- `solve_direct` repeats the work of the steps before it, without the separate symbolic
+  analysis, and adds the condition estimate; it is the end-to-end figure.
+- The time noise of [the reference models](#how-far-these-times-can-be-trusted) applies
+  here too; the entries of L and the refinement steps do not move.
+- The ordering and symbolic analysis on k = 32, measured with the change that added them
+  (`caekit-bench --ordering`, since renamed), took 104 ms (G1), 117 ms (G3) and 138 ms (G2)
+  to order; their factorization is not in the table because a single one took 5.5 s for G2
+  at k = 32 in a trial run.
 
 ## Recording a result
 

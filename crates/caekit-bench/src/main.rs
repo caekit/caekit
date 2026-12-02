@@ -11,10 +11,10 @@
 //! Exit code 0 means every model converged, 2 that at least one model stopped without
 //! convergence (its row is still written), and 1 an argument, model or I/O error.
 //!
-//! With `--ordering` it measures the structural steps of the sparse direct solver on generated
-//! matrices instead ([`ordering`]).
+//! With `--direct` it measures the stages of the sparse direct solver on generated matrices
+//! instead ([`direct`]).
 
-mod ordering;
+mod direct;
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -31,15 +31,15 @@ const USAGE: &str = "Measures the CAEKit reference path on model files
 
 Usage:
   caekit-bench [--repeat N] [--warmup N] [--json] [model.json ...]
-  caekit-bench --ordering [--repeat N] [--warmup N] [--json] [case ...]
+  caekit-bench --direct [--repeat N] [--warmup N] [--json] [case ...]
 
 Without model files, every .json file in ./examples is measured, in name order.
   --repeat N   timed repetitions per model or case (default 20, at least 1)
   --warmup N   untimed repetitions before them (default 3)
   --json       write the result document as JSON instead of a Markdown table
-  --ordering   measure the pattern, ordering and symbolic analysis of generated matrices;
-               without case names, every case: g1-k16 g1-k32 g3-k16 g3-k32 g2-3d-k16
-               g2-3d-k32 g4-k16
+  --direct     measure the stages of the sparse direct solver on generated matrices;
+               without case names, every case: g1-k16 g1-k24 g3-k16 g3-k24 g2-3d-k16
+               g2-3d-k24 g4-k8 g4-k12
 
 Build with --release: a debug build measures the debug profile, and the output says so.";
 
@@ -119,7 +119,7 @@ struct Options {
     warmup: usize,
     json: bool,
     child: bool,
-    ordering: bool,
+    direct: bool,
     models: Vec<PathBuf>,
 }
 
@@ -131,7 +131,7 @@ fn parse_args(args: &[OsString]) -> Result<Option<Options>> {
         warmup: DEFAULT_WARMUP,
         json: false,
         child: false,
-        ordering: false,
+        direct: false,
         models: Vec::new(),
     };
     let mut args = args.iter();
@@ -143,7 +143,7 @@ fn parse_args(args: &[OsString]) -> Result<Option<Options>> {
         match arg {
             "--help" | "-h" => return Ok(None),
             "--json" => options.json = true,
-            "--ordering" => options.ordering = true,
+            "--direct" => options.direct = true,
             CHILD_FLAG => options.child = true,
             "--repeat" | "--warmup" => {
                 let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
@@ -172,10 +172,10 @@ fn parse_args(args: &[OsString]) -> Result<Option<Options>> {
     if options.child && options.models.len() != 1 {
         return Err(format!("{CHILD_FLAG} takes exactly one model file or case").into());
     }
-    if options.ordering {
+    if options.direct {
         for name in &options.models {
-            if name.to_str().and_then(ordering::case).is_none() {
-                return Err(format!("unknown ordering case {}", name.display()).into());
+            if name.to_str().and_then(direct::case).is_none() {
+                return Err(format!("unknown direct-solver case {}", name.display()).into());
             }
         }
     }
@@ -327,14 +327,14 @@ fn environment() -> Environment {
 /// Runs one model or case in a fresh copy of this executable and reads its result line.
 fn measure_in_child<T: DeserializeOwned>(
     path: &Path,
-    ordering: bool,
+    direct: bool,
     repeat: usize,
     warmup: usize,
 ) -> Result<T> {
     let mut command = Command::new(std::env::current_exe()?);
     command.arg(CHILD_FLAG);
-    if ordering {
-        command.arg("--ordering");
+    if direct {
+        command.arg("--direct");
     }
     let output = command
         .args([
@@ -467,8 +467,8 @@ fn run() -> Result<ExitCode> {
         println!("{USAGE}");
         return Ok(ExitCode::SUCCESS);
     };
-    if options.ordering {
-        return run_ordering(options);
+    if options.direct {
+        return run_direct(options);
     }
     if options.child {
         let result = measure(&options.models[0], options.repeat, options.warmup)?;
@@ -511,19 +511,19 @@ fn run() -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn run_ordering(options: Options) -> Result<ExitCode> {
+fn run_direct(options: Options) -> Result<ExitCode> {
     let case = |name: &PathBuf| {
         name.to_str()
-            .and_then(ordering::case)
+            .and_then(direct::case)
             .expect("parse_args accepts only known case names")
     };
     if options.child {
-        let result = ordering::measure(case(&options.models[0]), options.repeat, options.warmup)?;
+        let result = direct::measure(case(&options.models[0]), options.repeat, options.warmup)?;
         println!("{}", serde_json::to_string(&result)?);
         return Ok(ExitCode::SUCCESS);
     }
-    let cases: Vec<&ordering::Case> = if options.models.is_empty() {
-        ordering::CASES.iter().collect()
+    let cases: Vec<&direct::Case> = if options.models.is_empty() {
+        direct::CASES.iter().collect()
     } else {
         options.models.iter().map(case).collect()
     };
@@ -536,8 +536,8 @@ fn run_ordering(options: Options) -> Result<ExitCode> {
             options.warmup,
         )?);
     }
-    let report = ordering::OrderingReport {
-        schema_version: ordering::ORDERING_SCHEMA_VERSION,
+    let report = direct::DirectReport {
+        schema_version: direct::DIRECT_SCHEMA_VERSION,
         environment: environment(),
         repeat: options.repeat,
         warmup: options.warmup,
@@ -546,7 +546,7 @@ fn run_ordering(options: Options) -> Result<ExitCode> {
     if options.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        print!("{}", ordering::markdown(&report));
+        print!("{}", direct::markdown(&report));
     }
     Ok(ExitCode::SUCCESS)
 }

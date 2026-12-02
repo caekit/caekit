@@ -1,6 +1,6 @@
 //! The harness: a solver under test, a suite problem, and the verdict on one run.
 
-use caekit_numerics::{Convergence, LinearSettings, StopReason};
+use caekit_numerics::{Convergence, LinearSettings, Permutation, StopReason};
 
 use crate::criteria::{
     Check, Criterion, LAPACK_EPS, THRESH, componentwise_backward_error, componentwise_ratio,
@@ -114,6 +114,41 @@ impl ConformanceSolver for JacobiPcg {
             x,
             convergence,
             breakdown_pivot: None,
+        }
+    }
+}
+
+/// The simplicial LDLᵀ direct solve of `caekit-numerics` ([`caekit_numerics::SparseAssembly::solve_direct`]),
+/// with refinement, its condition estimate and its own acceptance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ldlt {
+    /// In the approximate minimum degree order, as models use it.
+    ApproximateMinimumDegree,
+    /// In the natural order, so that a zero pivot appears where elimination without pivoting
+    /// meets it, the index that [`Problem::singular_pivot`] predicts (C8).
+    Natural,
+}
+
+impl ConformanceSolver for Ldlt {
+    fn kind(&self) -> SolverKind {
+        SolverKind::Direct
+    }
+
+    fn solve(&self, matrix: &SparseMatrix, rhs: &[f64]) -> Run {
+        let assembly = matrix.to_assembly();
+        let (x, convergence) = match self {
+            Self::ApproximateMinimumDegree => assembly.solve_direct(rhs, "conformance", "1"),
+            Self::Natural => assembly.solve_direct_ordered(
+                rhs,
+                Permutation::identity(matrix.size()),
+                "conformance",
+                "1",
+            ),
+        };
+        Run {
+            breakdown_pivot: convergence.pivot_breakdown_row,
+            x,
+            convergence,
         }
     }
 }

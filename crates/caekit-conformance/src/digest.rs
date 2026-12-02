@@ -70,6 +70,12 @@ impl RunDigest {
     }
 
     /// Adds every field of a convergence record.
+    ///
+    /// The fields of a direct solve (`pivot_breakdown_row`, `reciprocal_condition_estimate` and
+    /// `componentwise_backward_error`) follow a marker byte 2 and their presence bytes, and are
+    /// added only when one of them is present, as they are serialized only then. A record
+    /// without them, such as one of the conjugate gradient, keeps the digest it had before they
+    /// existed.
     pub fn convergence(&mut self, record: &Convergence) -> &mut Self {
         let stop_reason = match record.stop_reason {
             StopReason::Converged => "converged",
@@ -87,13 +93,26 @@ impl RunDigest {
         match &record.diagnostic {
             Some(text) => {
                 self.hasher.update([1]);
-                self.text(text)
+                self.text(text);
             }
-            None => {
-                self.hasher.update([0]);
-                self
-            }
+            None => self.hasher.update([0]),
         }
+        if record.pivot_breakdown_row.is_some()
+            || record.reciprocal_condition_estimate.is_some()
+            || record.componentwise_backward_error.is_some()
+        {
+            self.hasher.update([2]);
+            match record.pivot_breakdown_row {
+                Some(row) => {
+                    self.hasher.update([1]);
+                    self.count(row);
+                }
+                None => self.hasher.update([0]),
+            }
+            self.optional(record.reciprocal_condition_estimate)
+                .optional(record.componentwise_backward_error);
+        }
+        self
     }
 
     /// The digest as 64 lowercase hexadecimal digits.

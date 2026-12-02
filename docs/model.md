@@ -139,6 +139,28 @@ the first stage that did not converge.
 | `solid_heat_conduction` | `heat_conduction`, `multimaterial_heat_conduction`, `thermoelastic_solid` | W | `jacobi_preconditioned_conjugate_gradient` | `linear_solver`; `physics.thermal_solver` in `thermoelastic_solid` |
 | `solid_interface_equilibration` | `multimaterial_heat_conduction` | W | `jacobi_preconditioned_conjugate_gradient` | `linear_solver` |
 
+Each entry has these fields; the rustdoc of `caekit_numerics::Convergence` and the
+TypeScript declaration `Convergence` of the WebAssembly package give the same.
+
+| Field | Meaning |
+| --- | --- |
+| `stage`, `algorithm` | The stage and the method, as in the table above |
+| `stop_reason` | `converged`, `iteration_limit` or `numerical_breakdown`. Physical fields are returned only when every stage converged |
+| `iterations` | Iterations carried out; for a direct solve, the refinement steps after the initial solve |
+| `residual_unit` | Unit of the residual norms and the threshold |
+| `residual_threshold` | Residual 2-norm at or below which the stage counts as converged; `null` when the stage stopped before forming it |
+| `residual_l2_history` | Residual 2-norm before the first iteration and after each iteration; for a direct solve, after the initial solve and after each refinement step |
+| `final_true_residual_l2` | `‖b − A x‖₂` recomputed from the returned vector; `null` when it was not evaluated |
+| `diagnostic` | Optional: why a stage stopped, when the solver has a reason to give |
+| `pivot_breakdown_row` | Optional, direct solve: the zero-based row of the solved system whose pivot was zero, negative or not finite, in the numbering of the system |
+| `reciprocal_condition_estimate` | Optional, direct solve: the estimated reciprocal condition number in the 1-norm of the equilibrated matrix `S A S`, `S = diag(1/√aᵢᵢ)`; below 2⁻⁵³ the solve is refused |
+| `componentwise_backward_error` | Optional, direct solve: `maxᵢ \|b − A x\|ᵢ / (\|A\| \|x\| + \|b\|)ᵢ` of the returned vector |
+
+The optional fields are omitted when they do not apply, so a stage of the conjugate gradient
+reports exactly the fields it reported before they existed. No stage of a physics kind uses
+the direct solve (`simplicial_ldlt`) yet; [conformance.md](conformance.md#3c-simplicial-ldl-factorization)
+describes it and its acceptance.
+
 The absolute residual tolerance of a stage is in its residual unit. The optional
 `physics.coupling_solver` of the cooling channel takes `relative_residual_tolerance`,
 `absolute_residual_tolerance_w` and `max_iterations` and defaults to 1e-10, 1e-10 W and

@@ -61,3 +61,15 @@
   Appl. 11(1), 134–172, 1990, describes. Both are written from these papers; no code is
   copied from the AMD package (BSD-3-Clause) or from CSparse and LDL (LGPL-2.1+) of
   SuiteSparse.
+- The simplicial LDLᵀ of `caekit-numerics` computes each row of L by a sparse triangular solve
+  along the row subtree of the elimination tree, the up-looking method described in T. A.
+  Davis, *Direct Methods for Sparse Linear Systems*, SIAM 2006, chapter 4, and T. A. Davis,
+  "Algorithm 849: A concise sparse Cholesky factorization package", ACM Trans. Math. Softw.
+  31(4), 587–591, 2005. It is written from those descriptions; the LDL code that the latter
+  publishes (LGPL-2.1+) is not used. Its refinement follows LAPACK `SRC/dgerfs.f`, its
+  acceptance the ratio of `TESTING/LIN/dget07.f` with the threshold of `TESTING/dtest.in`, and
+  its equilibration `SRC/dpoequ.f` and `dposvx.f` (modified BSD), each re-implemented from the
+  routine. The condition estimate implements W. W. Hager, "Condition estimates", SIAM J. Sci.
+  Stat. Comput. 5(2), 311–316, 1984, with the refinements of N. J. Higham, "FORTRAN codes for
+  estimating the one-norm of a real or complex matrix, with applications to condition
+  estimation", ACM Trans. Math. Softw. 14(4), 381–396, 1988.

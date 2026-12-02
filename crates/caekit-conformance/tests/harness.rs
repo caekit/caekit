@@ -71,6 +71,9 @@ fn honest_record(a: &SparseMatrix, x: &[f64], b: &[f64]) -> Convergence {
         residual_l2_history: vec![norm(b), residual],
         final_true_residual_l2: Some(residual),
         diagnostic: None,
+        pivot_breakdown_row: None,
+        reciprocal_condition_estimate: None,
+        componentwise_backward_error: None,
     }
 }
 

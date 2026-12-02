@@ -41,7 +41,18 @@ version 1 of the model document keeps its meaning across all of them.
   `approximate_minimum_degree` computes a fill-reducing `Permutation`, and
   `SymbolicFactorization` gives the elimination tree and the column counts of the factor.
   They use integer arithmetic only and are bitwise identical natively and under WASI.
-  `caekit-bench --ordering` measures them on generated matrices.
+- `caekit-numerics`: `SparseAssembly::solve_direct` and `LdltFactorization`, a simplicial
+  LDLᵀ direct solve of symmetric positive definite systems with refinement by the rule of
+  LAPACK DGERFS, a condition estimate of the equilibrated matrix, and acceptance by the
+  componentwise backward error. A pivot that is not positive, an estimated reciprocal
+  condition number below 2⁻⁵³ or an inaccurate answer refuses the solve with no field. No
+  physics kind uses it yet. `caekit-bench --direct` measures every stage on generated
+  matrices.
+- `Convergence::new`, and the optional record fields `pivot_breakdown_row`,
+  `reciprocal_condition_estimate` and `componentwise_backward_error` of a direct solve in the
+  run report and its TypeScript declarations. They are omitted when they do not apply, so
+  existing reports do not change. Code that builds a `Convergence` with a struct literal must
+  set them.
 - `caekit-conformance`, an unpublished conformance suite of the core layer. It judges every
   solver run on a generated problem from the original matrix as a verified answer, an
   honest refusal or a wrong answer, with acceptance ratios taken from the LAPACK test

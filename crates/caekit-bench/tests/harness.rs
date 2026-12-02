@@ -1,5 +1,5 @@
 //! The `caekit-bench` executable on the reference models: the JSON result document, the
-//! Markdown table, and the exit codes for bad arguments and bad models; and its `--ordering`
+//! Markdown table, and the exit codes for bad arguments and bad models; and its `--direct`
 //! mode on generated matrices.
 //!
 //! The harness starts child processes, which WASI cannot do, so these tests are native only,
@@ -237,21 +237,15 @@ fn help_names_the_options() {
     let output = bench(&["--help"]);
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
-    for option in ["--repeat", "--warmup", "--json", "--ordering", "--release"] {
+    for option in ["--repeat", "--warmup", "--json", "--direct", "--release"] {
         assert!(help.contains(option), "{help}");
     }
 }
 
 #[test]
-fn ordering_records_the_size_of_the_factor() {
+fn direct_records_the_factor_and_the_refinement() {
     let output = bench(&[
-        "--ordering",
-        "--repeat",
-        "2",
-        "--warmup",
-        "0",
-        "--json",
-        "g1-k16",
+        "--direct", "--repeat", "2", "--warmup", "0", "--json", "g1-k16",
     ]);
     assert!(output.status.success(), "{}", stderr(&output));
     let result: Value = serde_json::from_slice(&output.stdout).expect("JSON result document");
@@ -265,15 +259,30 @@ fn ordering_records_the_size_of_the_factor() {
     assert_eq!(case["size"], 3375);
     assert_eq!(case["pattern_edges"], 21014);
     assert_eq!(case["factor_lower_entries"], 404731);
+    assert!(
+        case["refinement_steps"]
+            .as_u64()
+            .is_some_and(|steps| steps <= 5)
+    );
     let steps: Vec<&str> = case["timings"]
         .as_array()
         .expect("timings list")
         .iter()
         .map(|timing| timing["step"].as_str().expect("step name"))
         .collect();
-    assert_eq!(steps, ["pattern", "order", "analyze"]);
+    assert_eq!(
+        steps,
+        [
+            "pattern",
+            "order",
+            "analyze",
+            "factor",
+            "refine",
+            "solve_direct"
+        ]
+    );
 
-    let table = bench(&["--ordering", "--repeat", "1", "--warmup", "0", "g3-k16"]);
+    let table = bench(&["--direct", "--repeat", "1", "--warmup", "0", "g3-k16"]);
     assert!(table.status.success(), "{}", stderr(&table));
     let table = String::from_utf8(table.stdout).expect("UTF-8 table");
     assert!(
@@ -283,11 +292,11 @@ fn ordering_records_the_size_of_the_factor() {
 }
 
 #[test]
-fn ordering_rejects_an_unknown_case() {
-    let output = bench(&["--ordering", "g1-k99"]);
+fn direct_rejects_an_unknown_case() {
+    let output = bench(&["--direct", "g1-k99"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        stderr(&output).contains("unknown ordering case g1-k99"),
+        stderr(&output).contains("unknown direct-solver case g1-k99"),
         "{}",
         stderr(&output)
     );

@@ -689,6 +689,9 @@ fn record() -> Convergence {
         residual_l2_history: vec![1.0, 0.5, 1e-12],
         final_true_residual_l2: Some(1e-12),
         diagnostic: None,
+        pivot_breakdown_row: None,
+        reciprocal_condition_estimate: None,
+        componentwise_backward_error: None,
     }
 }
 

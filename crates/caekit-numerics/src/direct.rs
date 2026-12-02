@@ -1,0 +1,740 @@
+//! The sparse direct solve: simplicial LDLᵀ of a symmetric positive definite matrix, iterative
+//! refinement, a condition estimate and the acceptance of the answer.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use crate::ordering::{InvalidStructure, Permutation};
+use crate::symbolic::SymbolicFactorization;
+use crate::{Convergence, SparseAssembly, StopReason, approximate_minimum_degree, norm};
+
+/// The unit roundoff 2⁻⁵³, LAPACK's `DLAMCH('Epsilon')`. The refinement rule, the acceptance of
+/// an answer and the refusal of a near-singular matrix are stated in this unit, as LAPACK states
+/// them, so that they mean the same as there (docs/conformance.md, section 1).
+pub const UNIT_ROUNDOFF: f64 = f64::EPSILON / 2.0;
+
+/// The acceptance threshold of a direct answer, LAPACK's THRESH = 30 of `TESTING/dtest.in`: an
+/// answer is accepted when its scaled componentwise backward error is below it. The conformance
+/// suite gates every direct solver at the same value (docs/conformance.md, criterion C3).
+pub const ACCEPTANCE_THRESHOLD: f64 = 30.0;
+
+/// The most refinement steps a solve takes, as LAPACK DGERFS (`ITMAX = 5`).
+pub const MAX_REFINEMENT_STEPS: usize = 5;
+
+/// Why a matrix could not be factored.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FactorizationError {
+    /// The assembly has no valid pattern.
+    Structure(InvalidStructure),
+    /// A stored entry is NaN or infinite.
+    NotFinite,
+    /// A pivot of `D` was zero, negative or not finite, so the matrix is not positive definite
+    /// to working precision. LDLᵀ without pivoting stops there.
+    PivotBreakdown {
+        /// Zero-based position of the pivot in the elimination order.
+        position: usize,
+        /// Zero-based row of the original matrix that the pivot belongs to.
+        row: usize,
+        /// The pivot value.
+        pivot: f64,
+    },
+}
+
+impl fmt::Display for FactorizationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Structure(error) => error.fmt(f),
+            Self::NotFinite => f.write_str("a matrix entry is not finite"),
+            Self::PivotBreakdown {
+                position,
+                row,
+                pivot,
+            } => write!(
+                f,
+                "pivot {position} of the elimination, row {row}, is {pivot:e}; the matrix is not \
+                 positive definite to working precision"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for FactorizationError {}
+
+/// The square matrix of an assembly with every stored position, including those that hold
+/// exactly 0.0, in row order with ascending columns.
+struct StoredMatrix {
+    offsets: Vec<usize>,
+    columns: Vec<usize>,
+    values: Vec<f64>,
+}
+
+impl StoredMatrix {
+    fn from_rows(rows: &[BTreeMap<usize, f64>]) -> Self {
+        let mut matrix = Self {
+            offsets: Vec::with_capacity(rows.len() + 1),
+            columns: Vec::new(),
+            values: Vec::new(),
+        };
+        matrix.offsets.push(0);
+        for row in rows {
+            for (&column, &value) in row {
+                matrix.columns.push(column);
+                matrix.values.push(value);
+            }
+            matrix.offsets.push(matrix.columns.len());
+        }
+        matrix
+    }
+
+    fn size(&self) -> usize {
+        self.offsets.len() - 1
+    }
+
+    fn row(&self, row: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
+        let range = self.offsets[row]..self.offsets[row + 1];
+        self.columns[range.clone()]
+            .iter()
+            .copied()
+            .zip(self.values[range].iter().copied())
+    }
+
+    /// `b − A x` and `|A| |x| + |b|`, each row summed in ascending column order.
+    fn residual_and_scale(&self, x: &[f64], b: &[f64]) -> (Vec<f64>, Vec<f64>) {
+        (0..self.size())
+            .map(|row| {
+                let (product, scale) =
+                    self.row(row)
+                        .fold((0.0, 0.0), |(product, scale), (column, value)| {
+                            let term = value * x[column];
+                            (product + term, scale + term.abs())
+                        });
+                (b[row] - product, scale + b[row].abs())
+            })
+            .unzip()
+    }
+
+    /// The 1-norm of `S A S`, the largest absolute column sum, with `S = diag(scale)`.
+    fn scaled_norm_one(&self, scale: &[f64]) -> f64 {
+        let mut sums = vec![0.0_f64; self.size()];
+        for row in 0..self.size() {
+            for (column, value) in self.row(row) {
+                sums[column] += (scale[row] * value * scale[column]).abs();
+            }
+        }
+        sums.into_iter().fold(0.0, f64::max)
+    }
+
+    /// The square roots of the stored diagonal entries, `√aᵢᵢ`, 0.0 where none is stored.
+    fn root_diagonal(&self) -> Vec<f64> {
+        (0..self.size())
+            .map(|row| {
+                self.row(row)
+                    .find(|&(column, _)| column == row)
+                    .map_or(0.0, |(_, value)| value.sqrt())
+            })
+            .collect()
+    }
+
+    fn max_row_entries(&self) -> usize {
+        self.offsets
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+/// The componentwise backward error `ω = maxᵢ |b − A x|ᵢ / (|A| |x| + |b|)ᵢ` of Oettli and Prager,
+/// with the underflow guard of LAPACK DGERFS: for row i with `nzᵢ` stored entries plus one,
+/// `SAFE1 = nzᵢ · f64::MIN_POSITIVE` and `SAFE2 = SAFE1 / UNIT_ROUNDOFF`, a denominator above
+/// SAFE2 gives `|rᵢ| / denᵢ` and any other `(|rᵢ| + SAFE1) / (denᵢ + SAFE1)`. NaN when a ratio is.
+fn componentwise_backward_error(matrix: &StoredMatrix, residual: &[f64], scale: &[f64]) -> f64 {
+    let mut omega = 0.0_f64;
+    for row in 0..matrix.size() {
+        let nz = (matrix.offsets[row + 1] - matrix.offsets[row] + 1) as f64;
+        let safe1 = nz * f64::MIN_POSITIVE;
+        let safe2 = safe1 / UNIT_ROUNDOFF;
+        let r = residual[row].abs();
+        let ratio = if scale[row] > safe2 {
+            r / scale[row]
+        } else {
+            (r + safe1) / (scale[row] + safe1)
+        };
+        if ratio.is_nan() {
+            return f64::NAN;
+        }
+        omega = omega.max(ratio);
+    }
+    omega
+}
+
+/// The largest componentwise backward error accepted for an answer: [`ACCEPTANCE_THRESHOLD`]
+/// times the unit of LAPACK DGET07, `(m+1) ε + (m+1) UNFL / max(AXBI, (m+1) UNFL)`, with `m`
+/// the largest number of stored entries in a row, `UNFL = f64::MIN_POSITIVE` and `AXBI` the
+/// smallest entry of `|A| |x| + |b|`. The second term only matters near underflow.
+fn backward_error_limit(matrix: &StoredMatrix, scale: &[f64]) -> f64 {
+    let nz1 = (matrix.max_row_entries() + 1) as f64;
+    let unfl = f64::MIN_POSITIVE;
+    let axbi = scale.iter().copied().fold(f64::INFINITY, f64::min);
+    ACCEPTANCE_THRESHOLD * (nz1 * UNIT_ROUNDOFF + nz1 * unfl / axbi.max(nz1 * unfl))
+}
+
+/// The factorization `P A Pᵀ = L D Lᵀ` of a symmetric positive definite matrix, with `L` unit
+/// lower triangular and `D` diagonal and positive, computed without pivoting in a fill-reducing
+/// order.
+///
+/// The factorization reads, for each pair of rows, the entry in the row that is eliminated
+/// later: row `k` of `P A Pᵀ` left of the diagonal. It never reads the other triangle, so for a
+/// matrix that is not symmetric it factors a different, symmetric matrix; the refinement and
+/// the acceptance of [`SparseAssembly::solve_direct`] judge the answer against the whole matrix
+/// and refuse it then. Row `k` of `L` is computed from the rows before it (up-looking): its
+/// pattern is the set of tree paths from the entries of row `k` up to `k`, and its entries are
+/// eliminated in ascending column order, so every sum is taken in a fixed order and the factor
+/// is bitwise identical on every platform.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LdltFactorization {
+    symbolic: SymbolicFactorization,
+    column_offsets: Vec<usize>,
+    rows: Vec<usize>,
+    values: Vec<f64>,
+    diagonal: Vec<f64>,
+}
+
+impl LdltFactorization {
+    /// Factors the matrix of `assembly` in the order `permutation`.
+    ///
+    /// # Errors
+    ///
+    /// [`FactorizationError::Structure`] for an invalid assembly or a permutation of another
+    /// size, [`FactorizationError::NotFinite`] for a stored entry that is NaN or infinite, and
+    /// [`FactorizationError::PivotBreakdown`] at the first pivot that is not positive and finite.
+    pub fn factor(
+        assembly: &SparseAssembly,
+        permutation: Permutation,
+    ) -> Result<Self, FactorizationError> {
+        let pattern = assembly.pattern().map_err(FactorizationError::Structure)?;
+        if assembly
+            .rows
+            .iter()
+            .any(|row| row.values().any(|value| !value.is_finite()))
+        {
+            return Err(FactorizationError::NotFinite);
+        }
+        let symbolic = SymbolicFactorization::analyze(&pattern, permutation)
+            .map_err(FactorizationError::Structure)?;
+        numeric(&assembly.rows, symbolic)
+    }
+
+    /// The symbolic factorization, with the permutation, that this factor follows.
+    pub fn symbolic(&self) -> &SymbolicFactorization {
+        &self.symbolic
+    }
+
+    /// The diagonal `D`, in the elimination order; every entry is positive and finite.
+    pub fn diagonal(&self) -> &[f64] {
+        &self.diagonal
+    }
+
+    /// The rows and values of column `column` of `L` below the diagonal, rows ascending, in the
+    /// elimination order; `None` when `column` is at or beyond the size.
+    pub fn lower_column(&self, column: usize) -> Option<(&[usize], &[f64])> {
+        let start = *self.column_offsets.get(column)?;
+        let end = *self.column_offsets.get(column + 1)?;
+        Some((&self.rows[start..end], &self.values[start..end]))
+    }
+
+    /// Solves `A x = b` with the factors: `x = Pᵀ L⁻ᵀ D⁻¹ L⁻¹ P b`. `None` when `rhs` does not
+    /// have one entry per row.
+    pub fn solve(&self, rhs: &[f64]) -> Option<Vec<f64>> {
+        let order = self.symbolic.permutation().new_to_old();
+        if rhs.len() != order.len() {
+            return None;
+        }
+        let mut y: Vec<f64> = order.iter().map(|&old| rhs[old]).collect();
+        let n = y.len();
+        for j in 0..n {
+            let yj = y[j];
+            for p in self.column_offsets[j]..self.column_offsets[j + 1] {
+                y[self.rows[p]] -= self.values[p] * yj;
+            }
+        }
+        for (value, d) in y.iter_mut().zip(&self.diagonal) {
+            *value /= d;
+        }
+        for j in (0..n).rev() {
+            let mut yj = y[j];
+            for p in self.column_offsets[j]..self.column_offsets[j + 1] {
+                yj -= self.values[p] * y[self.rows[p]];
+            }
+            y[j] = yj;
+        }
+        let mut x = vec![0.0; n];
+        for (k, &old) in order.iter().enumerate() {
+            x[old] = y[k];
+        }
+        Some(x)
+    }
+}
+
+/// Up-looking numeric factorization on the pattern of `symbolic`.
+fn numeric(
+    rows: &[BTreeMap<usize, f64>],
+    symbolic: SymbolicFactorization,
+) -> Result<LdltFactorization, FactorizationError> {
+    let n = rows.len();
+    let permutation = symbolic.permutation().clone();
+    let parent = symbolic.parent();
+    let mut column_offsets = Vec::with_capacity(n + 1);
+    column_offsets.push(0);
+    for &count in symbolic.column_counts() {
+        column_offsets.push(column_offsets.last().copied().unwrap_or(0) + count);
+    }
+    let entries = column_offsets[n];
+    let mut l_rows = vec![0; entries];
+    let mut l_values = vec![0.0; entries];
+    let mut filled = column_offsets[..n].to_vec();
+    let mut diagonal = vec![0.0; n];
+    let mut work = vec![0.0; n];
+    let mut visited = vec![usize::MAX; n];
+    let mut pattern = Vec::new();
+    for k in 0..n {
+        let old = permutation.new_to_old()[k];
+        visited[k] = k;
+        pattern.clear();
+        let mut d = 0.0;
+        for (&old_column, &value) in &rows[old] {
+            let mut j = permutation.old_to_new()[old_column];
+            if j == k {
+                d += value;
+                continue;
+            }
+            if j > k {
+                continue;
+            }
+            work[j] += value;
+            while visited[j] != k {
+                visited[j] = k;
+                pattern.push(j);
+                j = parent[j].expect("k is an ancestor of every earlier neighbour of k");
+            }
+        }
+        // A parent is greater than its child, so ascending order eliminates every column after
+        // the columns it depends on, and fixes the order of every sum.
+        pattern.sort_unstable();
+        for &j in &pattern {
+            let yj = work[j];
+            work[j] = 0.0;
+            for p in column_offsets[j]..filled[j] {
+                work[l_rows[p]] -= l_values[p] * yj;
+            }
+            let lkj = yj / diagonal[j];
+            d -= lkj * yj;
+            let p = filled[j];
+            l_rows[p] = k;
+            l_values[p] = lkj;
+            filled[j] += 1;
+        }
+        if !(d > 0.0 && d.is_finite()) {
+            return Err(FactorizationError::PivotBreakdown {
+                position: k,
+                row: old,
+                pivot: d,
+            });
+        }
+        diagonal[k] = d;
+    }
+    Ok(LdltFactorization {
+        symbolic,
+        column_offsets,
+        rows: l_rows,
+        values: l_values,
+        diagonal,
+    })
+}
+
+/// The iterates of a refined solve and their componentwise backward errors.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefinedSolution {
+    /// The returned iterate: the first one with the smallest componentwise backward error.
+    pub x: Vec<f64>,
+    /// The componentwise backward error of the initial solve and of each refinement step, in
+    /// order; one entry more than the steps taken.
+    pub backward_errors: Vec<f64>,
+    /// The 2-norm of `b − A x` of the same iterates.
+    pub residual_l2: Vec<f64>,
+    /// Index in `backward_errors` of the returned iterate.
+    pub returned: usize,
+}
+
+impl LdltFactorization {
+    /// Solves `A x = b` and refines the answer by the rule of LAPACK DGERFS (C10 of
+    /// docs/conformance.md): with `r = b − A x` and `ω` its componentwise backward error, another
+    /// step `x ← x + A⁻¹ r` is taken while `ω > UNIT_ROUNDOFF`, `2ω` is at most the previous `ω`
+    /// (3 before the first step) and fewer than [`MAX_REFINEMENT_STEPS`] steps were taken. `ω` is
+    /// not monotone, so the first iterate with the smallest `ω` is returned.
+    ///
+    /// `assembly` must be the matrix this factorization was computed from; the residuals are
+    /// taken with every stored entry of it, both triangles. `None` when `rhs` does not have one
+    /// entry per row or `assembly` is of another size.
+    pub fn solve_refined(&self, assembly: &SparseAssembly, rhs: &[f64]) -> Option<RefinedSolution> {
+        if assembly.rows.len() != self.diagonal.len() {
+            return None;
+        }
+        let matrix = StoredMatrix::from_rows(&assembly.rows);
+        self.refine(&matrix, rhs)
+    }
+
+    fn refine(&self, matrix: &StoredMatrix, rhs: &[f64]) -> Option<RefinedSolution> {
+        let mut x = self.solve(rhs)?;
+        let mut best = x.clone();
+        let mut backward_errors = Vec::new();
+        let mut residual_l2 = Vec::new();
+        let mut returned = 0;
+        let mut previous = 3.0;
+        loop {
+            let (residual, scale) = matrix.residual_and_scale(&x, rhs);
+            let omega = componentwise_backward_error(matrix, &residual, &scale);
+            backward_errors.push(omega);
+            residual_l2.push(norm(&residual));
+            let step = backward_errors.len() - 1;
+            if omega < backward_errors[returned] {
+                returned = step;
+                best.clone_from(&x);
+            }
+            let refine =
+                omega > UNIT_ROUNDOFF && 2.0 * omega <= previous && step < MAX_REFINEMENT_STEPS;
+            if !refine {
+                break;
+            }
+            previous = omega;
+            let correction = self.solve(&residual)?;
+            for (value, delta) in x.iter_mut().zip(&correction) {
+                *value += delta;
+            }
+        }
+        Some(RefinedSolution {
+            x: best,
+            backward_errors,
+            residual_l2,
+            returned,
+        })
+    }
+
+    /// An estimate of `‖(S A S)⁻¹‖₁ = ‖S⁻¹ A⁻¹ S⁻¹‖₁`, with `S⁻¹ = diag(root_diagonal)`, from at
+    /// most five solves with the factors and one more, by the method of Hager (1984) as refined
+    /// by Higham (1988), cited in docs/provenance.md. It is a lower bound, usually within a
+    /// factor of 3, so the reciprocal condition number computed from it is an upper bound of the
+    /// true one. The matrix is symmetric, so solves with its transpose are solves with it. The
+    /// starting vectors and the choice of the largest entry (the first one on a tie) are fixed,
+    /// so the estimate is deterministic.
+    fn inverse_norm_one_estimate(&self, root_diagonal: &[f64]) -> f64 {
+        let n = self.diagonal.len();
+        if n == 0 {
+            return 0.0;
+        }
+        let sign = |value: f64| if value >= 0.0 { 1.0 } else { -1.0 };
+        let norm_one = |v: &[f64]| v.iter().fold(0.0, |sum, value| sum + value.abs());
+        let solve = |v: &[f64]| {
+            let scaled: Vec<f64> = v.iter().zip(root_diagonal).map(|(v, r)| v * r).collect();
+            let mut y = self
+                .solve(&scaled)
+                .expect("the vector has one entry per row");
+            for (y, r) in y.iter_mut().zip(root_diagonal) {
+                *y *= r;
+            }
+            y
+        };
+
+        let mut x = vec![1.0 / n as f64; n];
+        let mut y = solve(&x);
+        let mut estimate = norm_one(&y);
+        if n > 1 {
+            let mut signs: Vec<f64> = y.iter().copied().map(sign).collect();
+            let mut z = solve(&signs);
+            for _ in 0..4 {
+                let (j, largest) = z.iter().enumerate().fold((0, -1.0), |best, (i, value)| {
+                    if value.abs() > best.1 {
+                        (i, value.abs())
+                    } else {
+                        best
+                    }
+                });
+                let along_x: f64 = z.iter().zip(&x).fold(0.0, |sum, (z, x)| sum + z * x);
+                if largest <= along_x {
+                    break;
+                }
+                x = vec![0.0; n];
+                x[j] = 1.0;
+                y = solve(&x);
+                let next = norm_one(&y);
+                let next_signs: Vec<f64> = y.iter().copied().map(sign).collect();
+                if next <= estimate || next_signs == signs {
+                    estimate = estimate.max(next);
+                    break;
+                }
+                estimate = next;
+                signs = next_signs;
+                z = solve(&signs);
+            }
+        }
+        // Higham's extra vector with alternating signs and growing size guards against the
+        // cases where the gradient iteration stalls.
+        let denominator = (n.max(2) - 1) as f64;
+        let alternating: Vec<f64> = (0..n)
+            .map(|i| {
+                let magnitude = 1.0 + i as f64 / denominator;
+                if i % 2 == 0 { magnitude } else { -magnitude }
+            })
+            .collect();
+        let extra = 2.0 * norm_one(&solve(&alternating)) / (3.0 * n as f64);
+        estimate.max(extra)
+    }
+}
+
+/// Marks a direct stage refused, with the reason.
+fn breakdown(mut record: Convergence, diagnostic: String) -> Convergence {
+    record.stop_reason = StopReason::NumericalBreakdown;
+    record.diagnostic = Some(diagnostic);
+    record
+}
+
+impl SparseAssembly {
+    /// Solves `A x = b` for a symmetric positive definite `A` by simplicial LDLᵀ in the
+    /// approximate minimum degree order ([`approximate_minimum_degree`]), with refinement.
+    ///
+    /// The stage is accepted, with [`StopReason::Converged`], only when all of these hold:
+    ///
+    /// - every pivot of `D` is positive and finite;
+    /// - the estimated reciprocal condition number `1 / (‖S A S‖₁ est‖(S A S)⁻¹‖₁)` of the
+    ///   equilibrated matrix, `S = diag(1/√aᵢᵢ)`, is at least [`UNIT_ROUNDOFF`], so the matrix is
+    ///   not singular to working precision. The equilibration is that of LAPACK DPOSVX: a
+    ///   badly scaled but well-posed matrix is solved, not refused;
+    /// - the componentwise backward error of the returned iterate is below
+    ///   [`ACCEPTANCE_THRESHOLD`] times the unit of LAPACK DGET07, recomputed from every stored
+    ///   entry of the matrix, both triangles, so an answer to the triangle that the
+    ///   factorization reads is accepted only if it also answers the whole matrix;
+    /// - the recomputed residual 2-norm is at most the threshold that this bound implies,
+    ///   `residual_threshold = ‖ω_max (|A| |x| + |b|)‖₂`.
+    ///
+    /// Otherwise the stage stops with [`StopReason::NumericalBreakdown`], a diagnostic, and a
+    /// vector of zeros: no field of a refused solve is returned. `iterations` counts refinement
+    /// steps, and `residual_l2_history` holds the residual norm of the initial solve and of each
+    /// step. A pivot breakdown sets `pivot_breakdown_row`; a completed factorization sets
+    /// `reciprocal_condition_estimate`, and a completed solve `componentwise_backward_error`.
+    /// The matrix and the right-hand side are dimensionless to the solver; `residual_unit`
+    /// names their unit in the record.
+    pub fn solve_direct(
+        self,
+        rhs: &[f64],
+        stage: &str,
+        residual_unit: &str,
+    ) -> (Vec<f64>, Convergence) {
+        let ordering = match self.pattern() {
+            Ok(pattern) => approximate_minimum_degree(&pattern),
+            Err(_) => Permutation::identity(self.rows.len()),
+        };
+        self.solve_direct_ordered(rhs, ordering, stage, residual_unit)
+    }
+
+    /// [`SparseAssembly::solve_direct`] in a given elimination order instead of the approximate
+    /// minimum degree one. Row `k` of `P A Pᵀ` is row `ordering.new_to_old()[k]` of the matrix.
+    /// Elimination in the natural order ([`Permutation::identity`]) meets a zero pivot where
+    /// elimination without pivoting does, which the conformance suite checks (C8).
+    pub fn solve_direct_ordered(
+        self,
+        rhs: &[f64],
+        ordering: Permutation,
+        stage: &str,
+        residual_unit: &str,
+    ) -> (Vec<f64>, Convergence) {
+        let n = self.rows.len();
+        let mut record = Convergence::new(stage, "simplicial_ldlt", residual_unit);
+        let refused = vec![0.0; n];
+        if rhs.len() != n {
+            let diagnostic = format!("the right-hand side has {} entries, not {n}", rhs.len());
+            return (refused, breakdown(record, diagnostic));
+        }
+        if !rhs.iter().all(|value| value.is_finite()) {
+            let diagnostic = "a right-hand side entry is not finite".to_owned();
+            return (refused, breakdown(record, diagnostic));
+        }
+        let factor = match LdltFactorization::factor(&self, ordering) {
+            Ok(factor) => factor,
+            Err(error) => {
+                if let FactorizationError::PivotBreakdown { row, .. } = error {
+                    record.pivot_breakdown_row = Some(row);
+                }
+                return (refused, breakdown(record, error.to_string()));
+            }
+        };
+        let matrix = StoredMatrix::from_rows(&self.rows);
+        let solution = factor
+            .refine(&matrix, rhs)
+            .expect("the right-hand side and the matrix have one entry per row");
+        let (residual, scale) = matrix.residual_and_scale(&solution.x, rhs);
+        let omega = solution.backward_errors[solution.returned];
+        let limit = backward_error_limit(&matrix, &scale);
+        let threshold_terms: Vec<f64> = scale.iter().map(|s| limit * s).collect();
+        let threshold = norm(&threshold_terms);
+        let true_residual = norm(&residual);
+        record.iterations = solution.backward_errors.len() - 1;
+        record.residual_l2_history = solution.residual_l2.clone();
+        record.residual_threshold = threshold.is_finite().then_some(threshold);
+        record.final_true_residual_l2 = true_residual.is_finite().then_some(true_residual);
+        record.componentwise_backward_error = Some(omega).filter(|omega| omega.is_finite());
+
+        if n > 0 {
+            // The condition of the symmetrically equilibrated matrix S A S, S = diag(1/√aᵢᵢ), as
+            // LAPACK DPOSVX reports it after equilibration: a diagonal scaling that the
+            // factorization does not need must not refuse a well-posed problem. Every pivot is
+            // positive, and a pivot never exceeds its diagonal entry, so every aᵢᵢ is positive.
+            let root_diagonal = matrix.root_diagonal();
+            let scale: Vec<f64> = root_diagonal.iter().map(|r| 1.0 / r).collect();
+            let rcond = 1.0
+                / (matrix.scaled_norm_one(&scale)
+                    * factor.inverse_norm_one_estimate(&root_diagonal));
+            record.reciprocal_condition_estimate = Some(rcond).filter(|rcond| rcond.is_finite());
+            // A NaN estimate refuses as well.
+            if rcond.is_nan() || rcond < UNIT_ROUNDOFF {
+                let diagnostic = format!(
+                    "the estimated reciprocal condition number {rcond:e} is below the unit \
+                     roundoff {UNIT_ROUNDOFF:e}; the matrix is singular to working precision"
+                );
+                return (refused, breakdown(record, diagnostic));
+            }
+        }
+        if !(omega < limit && true_residual <= threshold) {
+            let diagnostic = format!(
+                "the componentwise backward error {omega:e} is not below {limit:e}, or the \
+                 residual is above its threshold; the answer is not accurate to working precision"
+            );
+            return (refused, breakdown(record, diagnostic));
+        }
+        record.stop_reason = StopReason::Converged;
+        (solution.x, record)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `[[4, 2, 0], [2, 5, 3], [0, 3, 10]]`. In natural order, derived by hand:
+    /// `d₀ = 4`, `l₁₀ = 2/4 = 1/2`, `d₁ = 5 − (1/2)·2 = 4`, `l₂₁ = 3/4`,
+    /// `d₂ = 10 − (3/4)·3 = 7.75`, all exact in binary64.
+    fn tridiagonal() -> SparseAssembly {
+        let mut assembly = SparseAssembly::new(3);
+        for (row, column, value) in [
+            (0, 0, 4.0),
+            (0, 1, 2.0),
+            (1, 0, 2.0),
+            (1, 1, 5.0),
+            (1, 2, 3.0),
+            (2, 1, 3.0),
+            (2, 2, 10.0),
+        ] {
+            assembly.add(row, column, value);
+        }
+        assembly
+    }
+
+    #[test]
+    fn the_factors_of_a_small_matrix_are_exact() {
+        let factor = LdltFactorization::factor(&tridiagonal(), Permutation::identity(3))
+            .expect("positive definite");
+        assert_eq!(factor.diagonal(), &[4.0, 4.0, 7.75]);
+        assert_eq!(factor.lower_column(0), Some((&[1][..], &[0.5][..])));
+        assert_eq!(factor.lower_column(1), Some((&[2][..], &[0.75][..])));
+        assert_eq!(factor.lower_column(2), Some((&[][..], &[][..])));
+        assert_eq!(factor.lower_column(3), None);
+        // b = A (1, 2, 3) = (8, 21, 36) is solved exactly: every intermediate is a dyadic
+        // rational of few bits.
+        assert_eq!(factor.solve(&[8.0, 21.0, 36.0]), Some(vec![1.0, 2.0, 3.0]));
+        assert_eq!(factor.solve(&[1.0]), None);
+    }
+
+    #[test]
+    fn a_converged_direct_solve_fills_the_direct_record() {
+        let (x, record) = tridiagonal().solve_direct(&[8.0, 21.0, 36.0], "test", "N");
+        assert_eq!(x, vec![1.0, 2.0, 3.0]);
+        assert_eq!(record.stop_reason, StopReason::Converged);
+        assert_eq!(record.algorithm, "simplicial_ldlt");
+        assert_eq!(record.residual_unit, "N");
+        assert_eq!(record.iterations, 0, "ω = 0 needs no refinement");
+        assert_eq!(record.residual_l2_history, vec![0.0]);
+        assert_eq!(record.final_true_residual_l2, Some(0.0));
+        assert_eq!(record.componentwise_backward_error, Some(0.0));
+        assert_eq!(record.pivot_breakdown_row, None);
+        assert!(
+            record
+                .reciprocal_condition_estimate
+                .is_some_and(|r| r > 0.1)
+        );
+    }
+
+    #[test]
+    fn a_negative_pivot_is_reported_in_the_numbering_of_the_system() {
+        // [[1, 2], [2, 1]] in the order (1, 0): d₀ = a₁₁ = 1, d₁ = 1 − 4 = −3, at row 0.
+        let mut assembly = SparseAssembly::new(2);
+        for (row, column, value) in [(0, 0, 1.0), (0, 1, 2.0), (1, 0, 2.0), (1, 1, 1.0)] {
+            assembly.add(row, column, value);
+        }
+        let order = Permutation::from_new_to_old(vec![1, 0]).expect("bijection");
+        let (x, record) = assembly.solve_direct_ordered(&[1.0, 1.0], order, "test", "1");
+        assert_eq!(x, vec![0.0, 0.0]);
+        assert_eq!(record.stop_reason, StopReason::NumericalBreakdown);
+        assert_eq!(record.pivot_breakdown_row, Some(0));
+        assert_eq!(record.reciprocal_condition_estimate, None);
+        assert!(record.diagnostic.is_some());
+    }
+
+    #[test]
+    fn invalid_inputs_are_refused_before_factoring() {
+        let mut invalid = SparseAssembly::new(2);
+        invalid.add(0, 2, 1.0);
+        let mut infinite = SparseAssembly::new(1);
+        infinite.add(0, 0, f64::INFINITY);
+        for (assembly, rhs) in [
+            (invalid, vec![1.0, 1.0]),
+            (infinite, vec![1.0]),
+            (tridiagonal(), vec![1.0]),
+            (tridiagonal(), vec![1.0, f64::NAN, 1.0]),
+        ] {
+            let (x, record) = assembly.solve_direct(&rhs, "test", "1");
+            assert!(x.iter().all(|&value| value == 0.0));
+            assert_eq!(record.stop_reason, StopReason::NumericalBreakdown);
+            assert_eq!(record.residual_threshold, None);
+            assert!(record.diagnostic.is_some());
+        }
+        assert_eq!(
+            LdltFactorization::factor(&tridiagonal(), Permutation::identity(2)),
+            Err(FactorizationError::Structure(
+                InvalidStructure::SizeMismatch {
+                    pattern: 3,
+                    permutation: 2
+                }
+            ))
+        );
+    }
+
+    #[test]
+    fn an_empty_system_converges() {
+        let (x, record) = SparseAssembly::new(0).solve_direct(&[], "test", "1");
+        assert!(x.is_empty());
+        assert_eq!(record.stop_reason, StopReason::Converged);
+        assert_eq!(record.reciprocal_condition_estimate, None);
+    }
+
+    #[test]
+    fn records_without_direct_fields_serialize_as_before() {
+        let record = Convergence::new("stage", "jacobi_preconditioned_conjugate_gradient", "W");
+        let json = serde_json::to_string(&record).expect("serializable");
+        for key in [
+            "pivot_breakdown_row",
+            "reciprocal_condition_estimate",
+            "componentwise_backward_error",
+        ] {
+            assert!(!json.contains(key), "{json}");
+        }
+    }
+}

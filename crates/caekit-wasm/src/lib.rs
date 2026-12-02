@@ -65,6 +65,12 @@ export interface Convergence {
   residual_l2_history: number[];
   final_true_residual_l2: number | null;
   diagnostic?: string;
+  /** Direct solve only: the row of the system whose pivot was not positive. */
+  pivot_breakdown_row?: number;
+  /** Direct solve only: the estimated reciprocal condition number of the equilibrated matrix. */
+  reciprocal_condition_estimate?: number;
+  /** Direct solve only: the componentwise backward error of the returned vector. */
+  componentwise_backward_error?: number;
 }
 
 /** Signed terms of a conservation balance and their signed sum. */
