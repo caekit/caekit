@@ -5,8 +5,9 @@
 //
 // AGENTS.md lists what a change has to update. This script checks the parts of that
 // contract that a program can check: every physics kind has its example, page, tests,
-// README row, a status row and a section in docs/CAPABILITIES.md that links its page, and
-// an llms.txt entry that links its page; neither file names a kind that does not exist;
+// README row, a status row and a section in docs/CAPABILITIES.md that agree on its status
+// and link its page, and an llms.txt entry that links its page; no status row, capability
+// section or llms.txt physics-kind entry names a kind that does not exist;
 // every output is documented; every crate is described; versions quoted in prose match
 // the manifests; links resolve, including every link and anchor of llms.txt; published
 // READMEs use absolute links; and every page with Rust examples is compiled by
@@ -123,7 +124,8 @@ for (const kind of advertised.keys()) {
   if (!known.has(kind)) problem(`docs/CAPABILITIES.md lists \`${kind}\` as ${advertised.get(kind)}, but no physics kind has that name`);
 }
 const sections = new Map();
-for (const section of capabilities.split(/^### /m).slice(1)) {
+// A section ends at the next heading of level 1, 2 or 3.
+for (const section of capabilities.split(/^### /m).slice(1).map((text) => text.split(/^#{1,2} /m)[0])) {
   for (const [, kind] of section.matchAll(/`physics\.kind` is `([a-z0-9_]+)`/g)) {
     if (!known.has(kind)) problem(`docs/CAPABILITIES.md describes \`physics.kind\` \`${kind}\`, but no physics kind has that name`);
     sections.set(kind, section);
@@ -142,9 +144,15 @@ for (const variant of kinds) {
   const page = `docs/physics/${kebab(variant)}.md`;
   if (!advertised.has(kind)) problem(`docs/CAPABILITIES.md: no table row gives \`${kind}\` an Implemented or Experimental status`);
   if (!sections.has(kind)) problem(`docs/CAPABILITIES.md has no section that says \`physics.kind\` is \`${kind}\``);
-  else if (!sections.get(kind).includes(`(physics/${kebab(variant)}.md)`)) problem(`docs/CAPABILITIES.md: the section of \`${kind}\` does not link ${page}`);
+  else {
+    if (!sections.get(kind).includes(`(physics/${kebab(variant)}.md)`)) problem(`docs/CAPABILITIES.md: the section of \`${kind}\` does not link ${page}`);
+    const sectionStatus = /^\|\s*Status\s*\|\s*\**(Implemented|Experimental|Planned)\b/m.exec(sections.get(kind))?.[1];
+    if (advertised.has(kind) && sectionStatus !== advertised.get(kind)) {
+      problem(`docs/CAPABILITIES.md: the table gives \`${kind}\` the status ${advertised.get(kind)}, its section ${sectionStatus ?? "none"}`);
+    }
+  }
   if (!llmsKinds.has(kind)) problem(`llms.txt does not list the physics kind ${kind} under "## Physics kinds"`);
-  else if (!llmsKinds.get(kind).endsWith(`/${page}`)) problem(`llms.txt links ${kind} to ${llmsKinds.get(kind)}, not to ${page}`);
+  else if (!llmsKinds.get(kind).split(/[#?]/)[0].endsWith(`/${page}`)) problem(`llms.txt links ${kind} to ${llmsKinds.get(kind)}, not to ${page}`);
 }
 // llms.txt uses absolute URLs, which tools fetch directly; each must name a file of this
 // checkout, and an anchor must name a heading of that file. Inline links (with or without a
@@ -152,10 +160,10 @@ for (const variant of kinds) {
 const repositoryUrl = /^https:\/\/(?:raw\.githubusercontent\.com\/caekit\/caekit\/master|github\.com\/caekit\/caekit\/(?:blob|tree)\/master)\/([^#?]+)(?:\?[^#]*)?(?:#(.*))?$/;
 const llmsTargets = [
   ...[...llms.matchAll(/\]\((\S+?)(?: "[^"]*")?\)/g)].map((match) => match[1]),
-  ...[...llms.matchAll(/^\[[^\]]+\]:\s*(\S+)/gm)].map((match) => match[1]),
+  ...[...llms.matchAll(/^\[(?!\^)[^\]]+\]:\s*<?([^\s>]+)>?/gm)].map((match) => match[1]),
   ...[...llms.matchAll(/<(https?:[^>\s]+)>/g)].map((match) => match[1]),
 ];
-const unlisted = llms.replace(/\]\(\S+?(?: "[^"]*")?\)|^\[[^\]]+\]:\s*\S+|<https?:[^>\s]+>/gm, "");
+const unlisted = llms.replace(/\]\(\S+?(?: "[^"]*")?\)|^\[(?!\^)[^\]]+\]:\s*<?[^\s>]+>?|<https?:[^>\s]+>/gm, "");
 for (const [url] of unlisted.matchAll(/https?:\/\/[^\s)>"]+/g)) {
   problem(`llms.txt contains ${url} outside a link that this script can check`);
 }

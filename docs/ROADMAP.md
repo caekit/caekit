@@ -582,7 +582,7 @@ The rows of the map whose horizon is Today are similar as well.
 | Scale | Threads, MPI and GPU in the solver | The serial binary64 reference path defines the result. An accelerated backend lives outside the library crates and is checked against that path ([open decision](#open-decisions)). |
 | Memory | Native address space | wasm32 can address at most 4 GiB. Reference models stay sized for wasm32, the WebAssembly path keeps an iterative solver, and large-model cases run native only. |
 | Unconverged runs | Workflows can display intermediate results | Traces only. Fields and balances are withheld. |
-| Input problems | A mix of warnings and errors | Every input problem is an error: a JSON path for a value that fails validation, a line and column for a structural error. |
+| Input problems | A mix of warnings and errors | Every input problem is an error: a JSON path for a value that fails validation, a line and column for a structural error, the number of an unsupported schema version. |
 | Stochastic methods | Monte Carlo and random sampling | No random numbers today ([open decision](#open-decisions)). |
 | Geometry | CAD and meshing in the product | Meshes are supplied in JSON today. Priority 2 adds mesh import. There is no geometry kernel. |
 | Evolution | Defaults may change between releases | Additive kinds and optional fields under schema version 1. The meaning and digest of existing documents never change. |

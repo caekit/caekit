@@ -11,8 +11,10 @@ workspace is divided, which way dependencies point and where a change belongs.
    package.
 2. `from_json` reads `schema_version` before anything else, decodes the typed model and
    validates geometry, meshes, conditions and the requested outputs. Unknown versions,
-   fields and kinds are errors that name the path of the field. Validation returns a
-   `ModelCheck` with the metrics of every mesh.
+   fields and kinds are errors: the JSON parser reports an unknown field or kind with its
+   line and column, an unsupported version is named by its number, and a value that fails
+   validation is named by its JSON path. Validation returns a `ModelCheck` with the
+   metrics of every mesh.
 3. `caekit::solve` dispatches on the `Physics` variant to a domain solver. The solver
    returns a `Solution`: its method name, one `Convergence` per numerical stage, the
    conservation balances and the quantities.

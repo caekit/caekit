@@ -37,7 +37,7 @@ against the code. Link to them; do not copy them here.
 
 - Work is organised around engineering problems. Describe a capability by the problem it
   solves first and by its physics second, without tying it to one industry or product.
-- Never advertise what is not implemented and verified. README.md, docs/CAPABILITIES.md,
+- Never advertise more than is implemented and verified. README.md, docs/CAPABILITIES.md,
   llms.txt, package descriptions and examples present a capability with its status from
   docs/CAPABILITIES.md, which defines the statuses: Implemented, Experimental (available,
   with a named gap in its verification) or Planned (linked to the roadmap).

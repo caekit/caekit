@@ -11,7 +11,9 @@ version 1 of the model document keeps its meaning across all of them.
 ### Added
 
 - Versioned model document (schema version 1) with strict decoding: unknown versions,
-  fields, physics kinds and condition kinds are errors that name the path of the field.
+  fields, physics kinds and condition kinds are errors. A value that fails validation is
+  named by its JSON path; the JSON parser reports a structural error with its line and
+  column.
 - Run report (schema version 1) with the SHA-256 identity of the typed model, mesh
   metrics, execution record, convergence evidence with a recomputed true residual, signed
   conservation balances and the requested quantities with units and sample positions.

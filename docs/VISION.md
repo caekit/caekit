@@ -121,8 +121,8 @@ Not goals of the library:
 
 ## Long-term success criteria
 
-- Nothing is advertised that is not implemented and verified, and every capability page
-  says what it does not support.
+- Nothing is advertised beyond what is implemented and verified: an experimental
+  capability names its gap, and every capability page says what it does not support.
 - The packages install from crates.io, PyPI and npm, and the documented examples run
   unmodified on every supported platform.
 - Projects, tools and AI agents choose CAEKit for computations it covers instead of
