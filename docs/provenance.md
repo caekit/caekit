@@ -79,10 +79,19 @@
   stability of Cholesky factorization for symmetric quasidefinite systems", SIAM J. Matrix
   Anal. Appl. 17(1), 35–46, 1996, and M. A. Saunders, "Cholesky-based methods for sparse least
   squares: the benefits of regularization", in *Linear and Nonlinear Conjugate Gradient-Related
-  Methods*, SIAM, 1996 (static regularization of about the square root of the unit roundoff,
-  removed by refinement). The backward error of the direct solves and of the conformance
+  Methods*, eds. L. Adams and J. L. Nazareth, SIAM, 1996, pp. 92–100 (regularization of
+  quasidefinite systems). The value δ = 2⁻²⁶ and its removal by refinement against the original
+  matrix are CAEKit's choice, justified and measured in docs/conformance.md, section 3d, not
+  taken from that chapter. The singularity test uses Weyl's inequality for the eigenvalues of
+  symmetric matrices and inverse iteration, both standard. The backward error of the direct solves and of the conformance
   criterion C3 is that of M. Arioli, J. W. Demmel and I. S. Duff, "Solving sparse linear
   systems with sparse backward error", SIAM J. Matrix Anal. Appl. 10(2), 165–190, 1989, with
   their factor 1000 in the threshold. Each is implemented from the description; no code is
-  copied. The bibliographic data of the papers cited for the direct solver were written from
-  memory and have not been checked against the publications.
+  copied. The bibliographic data of the papers cited for the direct solver were checked in an
+  independent review on 2 December 2026: against the BibTeX files of SuiteSparse (AMD, LDL,
+  CHOLMOD), the reference blocks of the Reference-LAPACK routines and the DOI records found by
+  search, and every title, author, journal, volume, issue, page range and year matched. The
+  LAPACK routines (dgerfs.f, dget07.f, dtest.in, dpoequ.f, dposvx.f, dlacn2.f, dgesvx.f) and the
+  licences (AMD BSD-3-Clause; LDL and CSparse LGPL-2.1+; LAPACK modified BSD) were checked in
+  the files themselves. Not checked against the full text, which could not be reached: the
+  factor 1000 and the denominator of ω₂ in Arioli, Demmel and Duff, taken as recalled.

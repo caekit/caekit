@@ -6,7 +6,7 @@ use caekit_conformance::criteria::{
     componentwise_backward_error, componentwise_ratio, forward_error_bound,
     forward_error_estimate_ratio, forward_error_ratio, inertia, iterative_residual_gate,
     normwise_backward_error, reconstruction_ratio, refinement_rule, residual_agreement,
-    residual_ratio, residual_threshold,
+    residual_ratio, residual_threshold, sparse_denominators,
 };
 use caekit_conformance::digest::{RunDigest, run_digest};
 use caekit_conformance::matrix::SparseMatrix;
@@ -157,6 +157,35 @@ fn c3_componentwise_backward_error_takes_the_safe1_branch_near_underflow() {
     );
     let zero_row = SparseMatrix::from_triplets(1, [(0, 0, 0.0)]).expect("in range");
     assert_eq!(componentwise_backward_error(&zero_row, &[0.0], &[0.0]), 0.0);
+}
+
+/// The boundary of the rows of ω₂: `τᵢ = 1000 n ε (‖Aᵢ‖∞ ‖x‖∞ + |bᵢ|)` with ε = 2⁻⁵³. For
+/// A = I₂, x = (x₀, 1) and b = (0, 1), `τ₀ = 2000 · 2⁻⁵³ ≈ 2.22e-13`; row 1 has the
+/// componentwise denominator 2, far above its τ.
+#[test]
+fn c3_sparse_denominators_switch_at_tau() {
+    let eye = SparseMatrix::from_triplets(2, [(0, 0, 1.0), (1, 1, 1.0)]).expect("2 x 2");
+    let tau = 1000.0 * 2.0 * U;
+    // Below τ: the denominator of ω₂, (|A||x|)₀ + ‖A₀‖∞ ‖x‖∞ = x₀ + 1.
+    assert_eq!(
+        sparse_denominators(&eye, &[1.5e-13, 1.0], &[0.0, 1.0]),
+        (vec![1.5e-13 + 1.0, 2.0], vec![true, false])
+    );
+    // At τ the row still belongs to ω₂; just above it, to ω₁.
+    assert_eq!(
+        sparse_denominators(&eye, &[tau, 1.0], &[0.0, 1.0]).1,
+        vec![true, false]
+    );
+    let above = f64::from_bits(tau.to_bits() + 1);
+    assert_eq!(
+        sparse_denominators(&eye, &[above, 1.0], &[0.0, 1.0]),
+        (vec![above, 2.0], vec![false, false])
+    );
+    // A zero denominator is a row of ω₁ with a zero residual, not one of ω₂.
+    assert_eq!(
+        sparse_denominators(&eye, &[0.0, 1.0], &[0.0, 1.0]).1,
+        vec![false, false]
+    );
 }
 
 #[test]

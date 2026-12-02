@@ -9,6 +9,7 @@ use caekit_conformance::generate::cube::{CubeFamily, dirichlet_laplacian};
 use caekit_conformance::generate::kkt::{Kkt, lagrange_dirichlet, lagrange_dirichlet_duplicated};
 use caekit_conformance::generate::stokes::{Stokes1d, enclosed, pinned};
 use caekit_conformance::harness::{Ldlt, Problem, QuasidefiniteLdlt, Verdict, assess};
+use caekit_conformance::matrix::SparseMatrix;
 use caekit_numerics::{STATIC_REGULARIZATION, StopReason, UNIT_ROUNDOFF, UnknownSign};
 
 fn kkt_signs(kkt: &Kkt) -> Vec<UnknownSign> {
@@ -122,7 +123,7 @@ fn an_undetermined_pressure_level_is_refused() {
             *value += 1.0;
         }
         inconsistent.exact = None;
-        assert_refused(&inconsistent, &signs, None, "");
+        assert_refused(&inconsistent, &signs, None, "componentwise backward error");
     }
 }
 
@@ -142,7 +143,9 @@ fn constraint_systems_are_verified_and_duplicated_constraints_refused() {
 
 #[test]
 fn a_wrong_sign_structure_is_refused_at_its_pivot() {
-    // G5 declared positive throughout: a multiplier pivot is about −1/δ.
+    // G5 declared positive throughout: a multiplier, regularized to +δ as declared, is
+    // eliminated before a vertex it constrains, whose pivot then becomes about −1/δ (measured
+    // −6.7e7 for row 2), negative against its declared sign.
     let kkt = lagrange_dirichlet(2).expect("size within range");
     let n = kkt.problem.matrix.size();
     let solver = QuasidefiniteLdlt {
@@ -218,4 +221,180 @@ fn run_digests_match_the_golden_values() {
         );
         assert_eq!(first.digest, golden, "{}", problem.name);
     }
+}
+
+/// From the second independent review: singular systems whose null vector is orthogonal to the
+/// structured vectors of the condition estimate (the constant, sign and unit vectors and
+/// Higham's alternating vector) were accepted with a consistent right-hand side. Both cases have
+/// the null vector z = (1, 1, −1, −1) on four consecutive unknowns, which is orthogonal to the
+/// constant and to the alternating vector. The inverse iteration of the singularity test refuses
+/// them.
+#[test]
+fn null_vectors_orthogonal_to_the_estimator_vectors_are_refused() {
+    // K = tridiag(−1, 2, −1) of order 7 and four multipliers with the dependent constraints
+    // r0 = e0, r1 = e1, r2 = e0 − e2, r3 = e1 + e2 (r0 + r1 = r2 + r3): rank 10 of 11.
+    let mut triplets = Vec::new();
+    for i in 0..7 {
+        triplets.push((i, i, 2.0));
+        if i > 0 {
+            triplets.push((i, i - 1, -1.0));
+            triplets.push((i - 1, i, -1.0));
+        }
+    }
+    for (multiplier, entries) in [
+        (7, vec![(0, 1.0)]),
+        (8, vec![(1, 1.0)]),
+        (9, vec![(0, 1.0), (2, -1.0)]),
+        (10, vec![(1, 1.0), (2, 1.0)]),
+    ] {
+        for (vertex, value) in entries {
+            triplets.push((multiplier, vertex, value));
+            triplets.push((vertex, multiplier, value));
+        }
+    }
+    let matrix = SparseMatrix::from_triplets(11, triplets).expect("indices below 11");
+    let x = [-2.0, -5.0, 5.0, 5.0, 3.0, 1.0, -5.0, -3.0, 4.0, 0.0, 3.0];
+    let problem = Problem {
+        singular_pivot: None,
+        name: "dependent constraints, 11 x 11".to_owned(),
+        rhs: matrix.multiply(&x),
+        matrix,
+        exact: None,
+    };
+    let mut signs = vec![UnknownSign::Positive; 7];
+    signs.extend([UnknownSign::Negative; 4]);
+    assert_refused(&problem, &signs, None, "inverse iteration");
+
+    // diag(2) ⊕ (4 I − z zᵀ), all positive: N z = 0.
+    let n_block = [
+        [3.0, -1.0, 1.0, 1.0],
+        [-1.0, 3.0, 1.0, 1.0],
+        [1.0, 1.0, 3.0, -1.0],
+        [1.0, 1.0, -1.0, 3.0],
+    ];
+    let mut triplets = vec![(0, 0, 2.0)];
+    for (i, row) in n_block.iter().enumerate() {
+        for (j, &value) in row.iter().enumerate() {
+            triplets.push((i + 1, j + 1, value));
+        }
+    }
+    let matrix = SparseMatrix::from_triplets(5, triplets).expect("indices below 5");
+    let problem = Problem {
+        singular_pivot: None,
+        name: "positive semidefinite block, 5 x 5".to_owned(),
+        rhs: matrix.multiply(&[-2.0, -1.0, 0.0, 1.0, 2.0]),
+        matrix,
+        exact: None,
+    };
+    assert_refused(
+        &problem,
+        &[UnknownSign::Positive; 5],
+        None,
+        "inverse iteration",
+    );
+}
+
+/// `[[1, s], [s, 0]]`, signs (+, −): the row scaling gives `Â = [[1, √s], [√s, 0]]`, with
+/// `Â⁻¹ = [[0, 1/√s], [1/√s, −1/s]]` and `‖Â⁻¹‖ ≈ 1/s`, so each refinement step contracts the
+/// error by about `δ/s`. At `s = 20 δ` the contraction is about 0.05: the refinement takes 6
+/// steps, more than the five of DGERFS, within the ten allowed. Measured from `s = 3δ` to `15δ`
+/// the refined solves of the condition estimate do not reach working precision in ten steps and
+/// the stage is refused; at `s = 2δ` the matrix is within 3δ of singular. That is the documented
+/// limit of the regularization, `‖Â⁻¹‖` of about `1/(20 δ) ≈ 3·10⁶`.
+#[test]
+fn the_regularization_limit_is_where_the_documentation_puts_it() {
+    let solve = |s: f64| {
+        let matrix =
+            SparseMatrix::from_triplets(2, [(0, 0, 1.0), (0, 1, s), (1, 0, s)]).expect("2 x 2");
+        let problem = Problem {
+            singular_pivot: None,
+            name: format!("[[1, s], [s, 0]] s={s:e}"),
+            rhs: matrix.multiply(&[1.0, 1.0]),
+            matrix,
+            exact: None,
+        };
+        let solver = QuasidefiniteLdlt {
+            signs: vec![UnknownSign::Positive, UnknownSign::Negative],
+        };
+        assess(&solver, &problem)
+    };
+    let slow = solve(20.0 * STATIC_REGULARIZATION);
+    assert_eq!(
+        slow.verdict,
+        Verdict::VerifiedAnswer,
+        "{:?}",
+        slow.run.convergence
+    );
+    assert!(
+        slow.run.convergence.iterations > 5,
+        "{} steps",
+        slow.run.convergence.iterations
+    );
+    let limit = solve(2.0 * STATIC_REGULARIZATION);
+    assert_eq!(
+        limit.verdict,
+        Verdict::HonestRefusal,
+        "{:?}",
+        limit.run.convergence
+    );
+}
+
+/// From the second independent review's fuzzer (seed 12, case 4611): a well-conditioned saddle
+/// point of 7 unknowns (equilibrated `‖Â⁻¹‖₁ ≈ 7.0e2`, measured by the review's dense
+/// computation) whose refined solves of the condition estimate stalled under the halving rule of
+/// DGERFS alone: ω did not halve for a step while the residual still contracted. With the rule
+/// that also continues on a halved residual, it is a verified answer.
+#[test]
+fn a_well_conditioned_saddle_point_is_not_refused_by_a_stalled_omega() {
+    let triplets = [
+        (0, 0, 0.0),
+        (0, 3, 0.015625),
+        (1, 1, -16.0),
+        (1, 2, 512.0),
+        (2, 1, 512.0),
+        (2, 2, 16384.0),
+        (2, 3, 256.0),
+        (2, 4, -48.0),
+        (2, 5, -64.0),
+        (3, 0, 0.015625),
+        (3, 2, 256.0),
+        (3, 3, -5.0),
+        (3, 4, 0.25),
+        (3, 5, -1.5),
+        (3, 6, 0.0),
+        (4, 2, -48.0),
+        (4, 3, 0.25),
+        (4, 4, -0.078125),
+        (4, 5, 0.125),
+        (5, 2, -64.0),
+        (5, 3, -1.5),
+        (5, 4, 0.125),
+        (5, 5, 0.25),
+        (5, 6, 6.0),
+        (6, 3, 0.0),
+        (6, 5, 6.0),
+        (6, 6, -16.0),
+    ];
+    let matrix = SparseMatrix::from_triplets(7, triplets).expect("indices below 7");
+    let problem = Problem {
+        singular_pivot: None,
+        name: "review fuzz seed 12 case 4611".to_owned(),
+        rhs: vec![-0.046875, -28.0, 640.0, -17.0, 4.625, -1.5, 48.0],
+        matrix,
+        exact: None,
+    };
+    use UnknownSign::{Negative, Positive};
+    let signs = [
+        Positive, Negative, Positive, Negative, Negative, Positive, Negative,
+    ];
+    let solver = QuasidefiniteLdlt {
+        signs: signs.to_vec(),
+    };
+    let assessment = assess(&solver, &problem);
+    assert_eq!(
+        assessment.verdict,
+        Verdict::VerifiedAnswer,
+        "{:?}",
+        assessment.run.convergence
+    );
 }

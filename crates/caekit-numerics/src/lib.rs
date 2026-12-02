@@ -147,21 +147,25 @@ pub struct Convergence {
     /// absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostic: Option<String>,
-    /// For a direct solve that stopped at a pivot of `D` that was zero, negative or not finite:
+    /// For a direct solve that stopped at a pivot of `D` that was not of the sign it requires
+    /// (positive for the simplicial solve, the declared sign for the quasidefinite one) or not
+    /// finite:
     /// the zero-based row of the solved system that the pivot belongs to, in the numbering of
     /// the system, not of the elimination order. The key is omitted from JSON when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pivot_breakdown_row: Option<usize>,
     /// For a direct solve whose factorization completed: the estimate of the reciprocal
     /// condition number in the 1-norm of the symmetrically equilibrated matrix `S A S`,
-    /// `S = diag(1/√aᵢᵢ)`, dimensionless. In exact arithmetic the estimate of the norm of the
+    /// dimensionless, with `S = diag(1/√aᵢᵢ)` for the simplicial solve and
+    /// `S = diag(1/√maxⱼ|aᵢⱼ|)` for the quasidefinite one. In exact arithmetic the estimate of the norm of the
     /// inverse is a lower bound, so this would be an upper bound of the true value; computed from
     /// rounded factors it can fall on either side near 2⁻⁵³ (docs/conformance.md, section 3c). A
     /// value below 2⁻⁵³ refuses the solve. The key is omitted from JSON when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reciprocal_condition_estimate: Option<f64>,
     /// For a direct solve that produced an answer: the sparse backward error `ω = max(ω₁, ω₂)`
-    /// of Arioli, Demmel and Duff (1989) of the final iterate, dimensionless, recomputed from
+    /// of Arioli, Demmel and Duff (1989) of the returned iterate (the first with the smallest
+    /// ω, not always the last of `residual_l2_history`), dimensionless, recomputed from
     /// every stored entry of the matrix. `ω₁ = maxᵢ |b − A x|ᵢ / (|A| |x| + |b|)ᵢ` over the rows
     /// whose denominator exceeds `τᵢ = 1000 n u (‖Aᵢ‖∞ ‖x‖∞ + |bᵢ|)`, the componentwise error of
     /// Oettli and Prager; `ω₂ = maxᵢ |b − A x|ᵢ / ((|A| |x|)ᵢ + ‖Aᵢ‖∞ ‖x‖∞)` over the others.

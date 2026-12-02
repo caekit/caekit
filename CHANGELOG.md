@@ -54,7 +54,9 @@ version 1 of the model document keeps its meaning across all of them.
   quasidefinite LDLᵀ for symmetric indefinite systems whose unknowns the caller declares
   positive or negative, such as saddle point and constraint systems. It refines and judges the
   answer on the original system, and refuses a singular system even with a consistent
-  right-hand side. No physics kind uses it yet; `caekit-bench --direct` measures it on
+  right-hand side, by inverse iteration with the regularized matrix. Systems whose
+  equilibrated inverse exceeds about 10⁶ in norm are refused: a documented limit of the
+  regularization. No physics kind uses it yet; `caekit-bench --direct` measures it on
   generated saddle point systems.
 - The direct solves and the conformance criterion C3 use the sparse backward error of
   Arioli, Demmel and Duff (ω = max(ω₁, ω₂)), so that a homogeneous constraint row no longer

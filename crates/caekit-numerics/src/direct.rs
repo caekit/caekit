@@ -20,7 +20,7 @@ pub const ACCEPTANCE_THRESHOLD: f64 = 30.0;
 
 /// The factor 1000 of the threshold `τᵢ = 1000 n u (‖Aᵢ‖∞ ‖x‖∞ + |bᵢ|)` below which a row's
 /// componentwise denominator is replaced by the one of `ω₂` (Arioli, Demmel and Duff 1989, who
-/// propose it and whose choice MA48 and MA57 follow).
+/// propose it; the specification of HSL MA57 cites the same paper for its error estimates).
 pub const SPARSE_BACKWARD_ERROR_FACTOR: f64 = 1000.0;
 
 /// The most refinement steps a solve takes, as LAPACK DGERFS (`ITMAX = 5`).
@@ -242,7 +242,8 @@ pub(crate) fn omega_two(residual: &[f64], denominator: &[f64], second: &[bool]) 
 /// The largest componentwise backward error accepted for an answer: [`ACCEPTANCE_THRESHOLD`]
 /// times the unit of LAPACK DGET07, `(m+1) ε + (m+1) UNFL / max(AXBI, (m+1) UNFL)`, with `m`
 /// the largest number of stored entries in a row, `UNFL = f64::MIN_POSITIVE` and `AXBI` the
-/// smallest positive entry of `|A| |x| + |b|`. The second term only matters near underflow. A
+/// smallest positive denominator `dᵢ` of the sparse backward error
+/// ([`StoredMatrix::residual_and_scale`]). The second term only matters near underflow. A
 /// zero entry is left out of AXBI, unlike in DGET07: its row has a zero residual, which
 /// [`componentwise_backward_error`] counts as exact, and with it the limit would grow to about
 /// [`ACCEPTANCE_THRESHOLD`] and accept any answer.
@@ -531,18 +532,25 @@ impl LdltFactorization {
     }
 
     fn refine(&self, matrix: &StoredMatrix, rhs: &[f64]) -> Option<RefinedSolution> {
-        refine_with(matrix, rhs, &|v| self.solve(v), MAX_REFINEMENT_STEPS)
+        refine_with(matrix, rhs, &|v| self.solve(v), MAX_REFINEMENT_STEPS, false)
     }
 }
 
 /// Solves `A x = b` with an approximate inverse `solve` and refines against `matrix`, by the rule
 /// of [`LdltFactorization::solve_refined`] with at most `max_steps` steps. `None` when `solve`
 /// returns `None`.
+///
+/// With `residual_progress`, a step is also taken when ω did not halve but the residual 2-norm
+/// did: the rule for an approximate inverse that contracts the error by a fixed factor, such as
+/// the regularized one of [`SparseAssembly::solve_quasidefinite`]. There ω can stay put for a
+/// step while a row passes from the rows of ω₁ to those of ω₂, and the halving rule alone would
+/// stop a converging refinement.
 pub(crate) fn refine_with(
     matrix: &StoredMatrix,
     rhs: &[f64],
     solve: &dyn Fn(&[f64]) -> Option<Vec<f64>>,
     max_steps: usize,
+    residual_progress: bool,
 ) -> Option<RefinedSolution> {
     let mut x = solve(rhs)?;
     let mut best = x.clone();
@@ -550,21 +558,26 @@ pub(crate) fn refine_with(
     let mut residual_l2 = Vec::new();
     let mut returned = 0;
     let mut previous = 3.0;
+    let mut previous_residual = f64::INFINITY;
     loop {
         let (residual, scale, _) = matrix.residual_and_scale(&x, rhs);
         let omega = componentwise_backward_error(matrix, &residual, &scale);
+        let residual_norm = norm(&residual);
         backward_errors.push(omega);
-        residual_l2.push(norm(&residual));
+        residual_l2.push(residual_norm);
         let step = backward_errors.len() - 1;
         if omega < backward_errors[returned] {
             returned = step;
             best.clone_from(&x);
         }
-        let refine = omega > UNIT_ROUNDOFF && 2.0 * omega <= previous && step < max_steps;
+        let progress = 2.0 * omega <= previous
+            || (residual_progress && 2.0 * residual_norm <= previous_residual);
+        let refine = omega > UNIT_ROUNDOFF && progress && step < max_steps;
         if !refine {
             break;
         }
         previous = omega;
+        previous_residual = residual_norm;
         let correction = solve(&residual)?;
         for (value, delta) in x.iter_mut().zip(&correction) {
             *value += delta;
@@ -581,7 +594,7 @@ pub(crate) fn refine_with(
 impl LdltFactorization {
     /// An estimate of `‖(S A S)⁻¹‖₁ = ‖S⁻¹ A⁻¹ S⁻¹‖₁`, with `S⁻¹ = diag(root_diagonal)`, from at
     /// most nine solves with the factors and one more for Higham's alternating vector, by
-    /// Higham's (1988) algorithm 4.1 (LAPACK DLACN2), which refines Hager (1984); both are cited
+    /// Higham's (1988) method (LAPACK DLACN2), which refines Hager (1984); both are cited
     /// in docs/provenance.md. In exact arithmetic it is a lower bound, usually within a factor of
     /// 3; computed from rounded factors it can fall on either side of the true value when the
     /// matrix is near singular to working precision. The matrix is symmetric, so solves with its
@@ -602,7 +615,7 @@ impl LdltFactorization {
     }
 }
 
-/// Higham's (1988) algorithm 4.1 (LAPACK DLACN2) for a symmetric matrix of size `n` whose
+/// Higham's (1988) method (LAPACK DLACN2) for a symmetric matrix of size `n` whose
 /// inverse is applied by `solve`; see [`LdltFactorization::inverse_norm_one_estimate`]. `None`
 /// as soon as a solve returns `None`.
 pub(crate) fn estimate_inverse_norm_one(
@@ -621,7 +634,7 @@ pub(crate) fn estimate_inverse_norm_one(
     if n > 1 {
         let mut signs: Vec<f64> = y.iter().copied().map(sign).collect();
         let mut z = solve(&signs)?;
-        // Higham (1988), algorithm 4.1, as LAPACK DLACN2: the first pass always moves to a
+        // Higham (1988), as LAPACK DLACN2: the first pass always moves to a
         // unit vector, because a constant z passes the convergence test at x = e/n.
         for pass in 0..4 {
             let (j, largest) = z.iter().enumerate().fold((0, -1.0), |best, (i, value)| {
@@ -689,12 +702,13 @@ impl SparseAssembly {
     ///   equilibrated matrix, `S = diag(1/√aᵢᵢ)`, is at least [`UNIT_ROUNDOFF`], so the matrix is
     ///   not singular to working precision. The equilibration is that of LAPACK DPOSVX: a
     ///   badly scaled but well-posed matrix is solved, not refused;
-    /// - the componentwise backward error of the returned iterate is below
+    /// - the sparse backward error ω of the returned iterate is below
     ///   [`ACCEPTANCE_THRESHOLD`] times the unit of LAPACK DGET07, recomputed from every stored
     ///   entry of the matrix, both triangles, so an answer to the triangle that the
     ///   factorization reads is accepted only if it also answers the whole matrix;
     /// - the recomputed residual 2-norm is at most the threshold that this bound implies,
-    ///   `residual_threshold = ‖ω_max (|A| |x| + |b|)‖₂`, which must be finite;
+    ///   `residual_threshold = ‖ω_max d‖₂`, with `d` the denominators of the sparse backward
+    ///   error, which must be finite;
     /// - the normwise ratios of LAPACK, `‖r‖₁ / (‖A‖₁ ‖x‖₁ u)` and
     ///   `‖r‖∞ / ((‖A‖∞ ‖x‖∞ + ‖b‖∞) u)`, are below [`ACCEPTANCE_THRESHOLD`], as the conformance
     ///   suite requires of every direct answer (C1 and C2).
@@ -1123,6 +1137,24 @@ mod tests {
         let omega = componentwise_backward_error(&matrix, &residual, &denominator);
         assert_eq!(omega, 1.0e-20 / (1.0e-20 + 1.0));
         assert_eq!(omega_two(&residual, &denominator, &second), omega);
+    }
+
+    /// The solver's `τ₀ = 1000 · 2 · u` for A = I₂, x = (x₀, 1), b = (0, 1): a row just above it
+    /// keeps the componentwise denominator, and the conformance suite's C3 uses the same
+    /// boundary (`c3_sparse_denominators_switch_at_tau`).
+    #[test]
+    fn the_rows_of_omega_two_end_at_tau() {
+        let mut assembly = SparseAssembly::new(2);
+        assembly.add(0, 0, 1.0);
+        assembly.add(1, 1, 1.0);
+        let matrix = StoredMatrix::from_rows(&assembly.rows);
+        let tau = SPARSE_BACKWARD_ERROR_FACTOR * 2.0 * UNIT_ROUNDOFF;
+        let (_, _, second) = matrix.residual_and_scale(&[tau, 1.0], &[0.0, 1.0]);
+        assert_eq!(second, vec![true, false]);
+        let above = f64::from_bits(tau.to_bits() + 1);
+        let (_, denominator, second) = matrix.residual_and_scale(&[above, 1.0], &[0.0, 1.0]);
+        assert_eq!(second, vec![false, false]);
+        assert_eq!(denominator, vec![above, 2.0]);
     }
 
     #[test]

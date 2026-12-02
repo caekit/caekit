@@ -262,9 +262,10 @@ are in `tests/ldlt.rs`.
 `SparseAssembly::solve_quasidefinite` solves a symmetric indefinite system whose unknowns the
 caller declares positive or negative ([decided](ROADMAP.md#decisions-taken)). It equilibrates
 `Â = S A S` with `S = diag(1/√maxⱼ|aᵢⱼ|)`, factors `Â + δ diag(±1)`, δ = 2⁻²⁶, without pivoting
-in the minimum degree order, and refines against the original A, at most 10 steps. It
-estimates RCOND of Â from solves that are themselves refined against Â, and accepts the answer
-as the simplicial solve does, from the original A and b. The harness runs it as
+in the minimum degree order, and refines against the original A, at most 10 steps. It accepts
+the answer as the simplicial solve does, from the original A and b, then tests for singularity
+by inverse iteration with the regularized matrix, and estimates RCOND of Â from solves that
+are themselves refined against Â. The harness runs it as
 `harness::QuasidefiniteLdlt` with the signs of each problem; the tests are in
 `tests/quasidefinite.rs`.
 
@@ -272,8 +273,12 @@ as the simplicial solve does, from the original A and b. The harness runs it as
 |---|---|---|
 | G10 pinned, m = 1, 2, 5, 20, 100 | Converged, C1 to C3 and C12 by the harness, forward error below 1e-9 against the integer answer, at most 3 refinement steps [T; steps T, read] | Verified answer |
 | G5 KKT k = 2, 3, multipliers negative | Converged. Some constraint rows `x_v = 0` have a zero componentwise denominator at the exact answer; with DGERFS's ω they gave ω = 1 and the harness judged the converged run wrong, which led to the decision on the sparse backward error [T] | Verified answer |
-| G10 enclosed, m = 1, 5, 20, 100, consistent b | The answer itself converges, to the pressure level the regularization picks; the refined solves of the condition estimate do not, and the stage is refused as singular [T] | Refusal |
-| G10 enclosed with an inconsistent b, G5 with a duplicated constraint | Refused [T] | Refusal |
+| G10 enclosed, m = 1, 5, 20, 100, consistent b | The answer itself converges, to the pressure level the regularization picks; the stage is refused as singular [T] | Refusal |
+| G10 enclosed with an inconsistent b | Refused by the componentwise backward error of the answer [T] | Refusal |
+| G5 with a duplicated constraint | Refused as singular [T] | Refusal |
+| Singular systems whose null vector `(1, 1, −1, −1)` on four unknowns is orthogonal to every vector of the condition estimate: 11 unknowns with four dependent constraints, and `diag(2) ⊕ (4I − z zᵀ)` declared positive, both with a consistent b; from the second independent review | Accepted as converged before the singularity test existed; now refused by its inverse iteration [T] | Refusal |
+| `[[1, s], [s, 0]]`, signs (+, −) | s = 20δ: verified in 6 refinement steps, more than DGERFS's 5. s from 3δ to 15δ: refused, the refined solves of the condition estimate not reaching working precision in 10 steps [T at 20δ and 2δ; the scan read]. s = 2δ: refused [T] | Verified answer; refusal |
+| A well-conditioned 7 × 7 saddle point from the review's fuzzer (‖Â⁻¹‖₁ ≈ 7.0e2) | Refused before the refinement also continued on a halved residual; now verified [T] | Verified answer |
 | G5 declared positive throughout; G1 declared negative | Refused at the first pivot whose sign differs from the declared one, in a vertex row of G5 [T] | Refusal |
 | G1 k = 8 declared positive | Verified answer, as by the simplicial solve [T] | Verified answer |
 | C11 | Golden run digests of G10 pinned m = 20 and G5 k = 3, bitwise equal natively and under wasm32-wasip1 [T] | Equal |
@@ -281,16 +286,33 @@ as the simplicial solve does, from the original A and b. The harness runs it as
 - **The signs of D are not the inertia of A.** They are those of `Â + δ diag(±1)` by
   construction, and the record does not report them. C6, the inertia of A, applies to the
   general indefinite solve that follows after 0.1.0.
-- **Singularity is not hidden.** The regularized matrix is nonsingular even when A is not. The
-  refinement of a consistent b can then converge to one of many solutions, so the stage also
-  refines generic vectors (those of the condition estimate) against Â and refuses when any of
-  them misses the backward error limit. A refinement step contracts the error by about
-  `δ ‖Â⁻¹‖`, so convergence implies `‖Â⁻¹‖` below about `1/δ ≈ 6.7e7` and an RCOND far
-  above 2⁻⁵³; the RCOND threshold of decision 4 is kept, but this check decides first, and a
-  mutation that removes the threshold passes the tests.
-- **Limit.** For the same reason, a nonsingular Â with `‖Â⁻¹‖` beyond about 10⁶ to 10⁷ is
-  refused, not solved: the regularization is too large for it. G10 pinned at m = 10000 still
-  converges in 3 steps ([benchmarks.md](benchmarks.md#direct-solver)).
+- **Singularity is not hidden.** The regularized matrix `K = Â + δ diag(±1)` is nonsingular
+  even when Â is not, and the refinement of a consistent b can then converge to one of many
+  solutions. The first version tested only the refined solves of the condition estimate, whose
+  vectors are structured (constant, sign and unit vectors, Higham's alternating vector); the
+  second independent review found singular systems whose null vector is orthogonal to all of
+  them, and they were accepted. The stage now runs 8 steps of inverse iteration with K from a
+  fixed vector, `frac((i + 1)² φ) − 1/2`, and refuses when the growth `‖K⁻¹w‖₂/‖w‖₂` exceeds
+  `1/(2δ)`. By Weyl's inequality a singular Â gives K an eigenvalue of magnitude at most δ, so
+  `‖K⁻¹‖₂ ≥ 1/δ`, while an Â whose eigenvalues are all at least 3δ in magnitude gives
+  `‖K⁻¹‖₂ ≤ 1/(2δ)` and cannot be refused by the test. Inverse iteration converges to the
+  smallest eigenvalue at the ratio of the two smallest per step, and the rounding of each solve
+  adds a component along the null space that the next steps amplify, so it does not depend on
+  the start vector being exactly not orthogonal to it; that the iteration has converged after 8
+  steps is not proven, and is what the tests and the fuzzing measure.
+- **The RCOND threshold is kept.** Decision 4 refuses RCOND < ε, and the stage still applies
+  it. The singularity test and the refined solves of the estimate refuse every matrix that
+  would fail it first (a refinement step contracts by about `δ ‖Â⁻¹‖`, so convergence implies
+  `‖Â⁻¹‖` below about `1/δ ≈ 6.7e7`), so a mutation that removes the threshold passes the
+  tests.
+- **Limit.** For the same reason, a nonsingular Â with `‖Â⁻¹‖` beyond about 10⁶ is refused,
+  not solved: the regularization is too large for it. The second independent review's
+  fuzzer, rerun on the fixed solver with 36,000 generated saddle point systems (seeds 1, 7,
+  11 to 14; integer entries and answers; rank checked exactly), solved every nonsingular
+  system with correct signs and `‖Â⁻¹‖₁` below 10⁶ (5,980 systems), 201 of 217 between 10⁶
+  and 10⁷, and none above, found no singular system accepted and no converged answer that
+  the harness judges wrong. The fuzzer is not committed; the cases it found are, as tests.
+  G10 pinned at m = 10000 converges in 3 steps ([benchmarks.md](benchmarks.md#direct-solver)).
 - **Pressure level.** A Stokes system without a boundary that fixes the pressure is singular
   and refused. The physics kind fixes the level itself, by a pinned pressure or a mean-pressure
   constraint ([ROADMAP, laminar flow](ROADMAP.md#laminar-flow)).
