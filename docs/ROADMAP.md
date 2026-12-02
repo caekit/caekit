@@ -51,10 +51,10 @@ their feedback can shape priority 7.
 versions of this page placed after the release: electrostatics, the eigen solver, mass
 matrices and quadratic triangles (formerly Phase 1); structural modal analysis, the time
 integrator and transient conduction (formerly Phase 2); the Newton driver (formerly
-Phase 4); and two-dimensional Taylor-Hood flow (formerly Phase 5). With them, the open
-decision on the convergence of non-iterative stages now blocks the release, and the
-maintainer took [six decisions](#decisions-for-release-010) for it. Nothing else was
-dropped or moved.
+Phase 4); and two-dimensional Taylor-Hood flow (formerly Phase 5). With them, the
+maintainer settled the open decision on the convergence of non-iterative stages as the
+[stage verification records](#decisions-taken) and took [six decisions](#decisions-for-release-010)
+for the release. Nothing else was dropped or moved.
 
 **Relation to the decision on accuracy and speed.** The earlier decision that accuracy
 comes first, speed second and breadth third still holds within these priorities:
@@ -176,8 +176,7 @@ symmetric positive definite systems. The release capabilities need more. In orde
 Krylov solvers with ILU (GMRES or BiCGStab) are not needed for the release models, which
 the direct solver covers; they stay in [Phase 1](#phase-1-elements-solvers-and-dc-conduction).
 
-- **Prerequisites:** the open decision on the convergence of non-iterative stages, for the
-  direct and the eigen solver; the crate layout of `caekit-fem` accepted in
+- **Prerequisites:** the crate layout of `caekit-fem` accepted in
   [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Exit criteria:**
   - The conformance suite passes on the existing conjugate gradient and on every new
@@ -185,10 +184,12 @@ the direct solver covers; they stay in [Phase 1](#phase-1-elements-solvers-and-d
   - The direct solver gives bitwise-identical results on every CI host and under WASI, and
     agrees with the existing conjugate gradient on every reference model that both solve.
   - Each direct-solver stage has a recorded benchmark before the next stage starts.
-  - Direct stages report a threshold, stop reasons (pivot breakdown) and the recomputed
-    residual ‖b − Ax‖. Eigen stages report a threshold, stop reasons, the recomputed
-    residual ‖Kx − λMx‖ of every returned pair and the departure from M-orthonormality.
-    All of them are defined in [model.md](model.md).
+  - Every new stage reports the common `Convergence` record and its method's metrics, as
+    the [stage verification records](#decisions-taken) decide: a direct stage its threshold,
+    its stop reasons (pivot breakdown) and the recomputed residual ‖b − Ax‖; an eigen
+    stage its threshold, its stop reasons, the recomputed residual ‖Kx − λMx‖ of every
+    returned pair and the departure from M-orthonormality; a Newton stage the nonlinear
+    residual of every iteration. All of them are defined in [model.md](model.md).
   - The eigen solver reproduces a generated pencil whose discrete eigenvalues are known in
     closed form, such as the one-dimensional Laplacian with a consistent mass matrix.
   - Shape functions reproduce polynomials of their degree exactly, each quadrature rule
@@ -347,7 +348,7 @@ The order of the work follows the prerequisites:
 | Not in 0.1.0 | Damping, prestress, rotating parts, harmonic and transient response, buckling, acoustic modes, beams and shells, modes in a frequency band, lumped masses |
 | Technical dependencies | The eigen solver, LDLᵀ and the mass matrix of priority 1; linear elastic deformation |
 | Specific acceptance | A prismatic bar fixed at one end with sliding supports on its lateral faces, whose axial modes, identified by their shapes, have `ω_n = (2n − 1) π/(2L) √((λ + 2μ)/ρ)`, with the measured eigenvalue order (2 expected for linear tetrahedra) and frequencies that approach the exact ones from above, as a consistent mass matrix gives; six zero frequencies, to a stated threshold, for a body without supports; the exact total mass; the recomputed residual ‖Kφ − ω²Mφ‖ of every mode; per mode, the signed balance of kinetic against strain energy, `ω² φᵀMφ/2 − φᵀKφ/2`, closes, and the sum of the effective masses is reported against the total mass as a ratio, not as a balance; a stated ordering, normalization and sign rule, also for repeated frequencies |
-| Decisions | [R1](#decisions-for-release-010) and [R2](#decisions-for-release-010), decided; the open decision on the convergence of non-iterative stages |
+| Decisions | [R1](#decisions-for-release-010) and [R2](#decisions-for-release-010), and the [stage verification records](#decisions-taken), all decided |
 
 ### Pressure drop analysis
 
@@ -627,8 +628,8 @@ This phase can run alongside Phase 2.
   - Phase 4 Newton load stepping, before contact.
   - The Phase 5 FV core, before compressible flow and VOF.
   - Phase 5 Nedelec elements, before EM.
-  - Open decisions on chaotic-run agreement, random numbers (DEM packing) and the convergence
-    of non-iterative stages.
+  - Open decisions on chaotic-run agreement, random numbers (DEM packing) and the
+    verification record of methods that solve no system.
 - **Exit criteria:**
   - Hertz contact.
   - A Westergaard centre crack.
@@ -764,6 +765,7 @@ document by hand. When it is considered:
 | Positioning | A general-purpose, embeddable library defined by the engineering problems it solves ([VISION.md](VISION.md)) | Commercial suites are a [technical reference](#technical-reference-comparison-with-a-commercial-suite) for breadth; they do not define CAEKit's identity or order. |
 | Direct solver | In-house, simplicial first, supernodal only when benchmarks require it, which is not a release requirement ([priority 1](#1-numerical-core-maturation)) | It keeps the reference path deterministic and free of dependencies. The reference models are small, and the simplicial factorization is the part of a direct solver that is simplest to verify. `faer` (MIT) stays a candidate for the supernodal stage if an in-house one cannot meet a measured need, with default features off, no runtime SIMD or FMA dispatch and bitwise-identical results on CI hosts. |
 | Conformance acceptance | LAPACK's THRESH = 30 for the residual, componentwise, reconstruction and forward-error ratios; the conjugate gradient is gated by its normwise backward error against `rtol` and by the agreement of its reported and recomputed residuals; the componentwise backward error gates direct solvers and is only reported for iterative ones ([conformance.md, decisions 1 to 3](conformance.md#5-decisions)) | The ratios and the threshold are the ones LAPACK's own test suite uses, so a pass means the same as there. Iterative solvers stop on a normwise residual, so only that can be required of them. |
+| Stage verification records | Decided on 2 December 2026, settling the open decision on the convergence of non-iterative stages. Every numerical stage keeps the common `Convergence` record: its stage and method, whether it converged and why it stopped, its threshold, and the residual recomputed from the solved system, with its unit. Whether a stage converged is decided on these common fields. Each method adds its own verification metrics in optional fields whose names, units and meanings are fixed in [model.md](model.md) and the TypeScript declarations, never as a free-form list: a direct solve its pivot breakdown, RCOND estimate and componentwise backward error; an eigen solve the residual ‖Kx − λMx‖ of every pair and the departure from M-orthonormality; a Newton solve the nonlinear residual of every iteration; a time-stepping run one record per step ([R6](#decisions-for-release-010)). A metric that does not apply is not serialized, so existing reports do not change. The componentwise backward error also gates direct solvers, as the conformance acceptance requires | A user or a tool reads the same fields in every report to see whether a result can be trusted, without knowing the method; a new solver adds its metrics without a new report structure. |
 | Near-singular systems | A direct solve with RCOND < ε is refused with no field, instead of returning x with a warning as LAPACK DGESVX does ([decision 4](conformance.md#5-decisions)) | It follows the rule that a run returns no field from a stage that did not converge. |
 | Determinism oracle | SHA-256 golden hashes, bitwise equal natively and under WASI, for problems generated with +, −, ×, ÷ and sqrt only; problems that use transcendentals get a stated tolerance ([decision 5](conformance.md#5-decisions)) | Rust and WebAssembly guarantee bitwise results for these operations and not for `sin`, `exp`, `powf` or `hypot`; `hypot` was measured to differ between the native and the WASI build. |
 | Symbolic pattern | The structural pattern of the element graph, kept even where entries assemble to exactly 0.0, as `SparseAssembly` already stores it ([decision 6](conformance.md#5-decisions)) | The ordering and the fill then do not depend on values or cancellation, so they can be checked exactly. |
@@ -796,7 +798,7 @@ the release.
 
 | Decision | Options | Blocks |
 | --- | --- | --- |
-| Convergence of non-iterative stages | A `Convergence` with a threshold, the recomputed residual and a pivot-breakdown stop reason; or a new additive stage record. Covers direct, eigen, explicit, FDTD and ray tracing. | The direct and eigen solvers of priority 1, and with them release 0.1.0; Phase 6, FDTD |
+| Verification record of methods that solve no system | The [stage verification records](#decisions-taken) ask for a residual recomputed from the solved system, which explicit time integration, FDTD and ray tracing do not have. A stated substitute per method within the common record, such as an energy or conservation error; or an amendment of AGENTS.md for such methods | Explicit dynamics and DEM (Phase 6), FDTD, ray tracing |
 | Deterministic math | A pure-Rust `libm` for transcendentals in library crates; or the platform libm with a stated tolerance | Phase 4 onwards (hyperelasticity, kinetics, turbulence) |
 | Agreement for chaotic runs | Statistics-based comparison; or exclude chaotic methods | LES, DEM, explicit dynamics with contact |
 | Random numbers | A seeded generator whose seed is a model input covered by `model_sha256`; quasi-random sequences; or keep the ban | UQ sampling, Monte Carlo radiation, DPM, DEM packing, non-sequential optics |
@@ -909,8 +911,8 @@ How to read the columns:
 | Maxwell electrostatics, DC conduction | Scalar potential Poisson problem | None (the conduction operator is analogous) | Fits | Priority 3 (electrostatics), Phase 1 (DC conduction) |
 | Maxwell magnetostatics, eddy current | `A` formulation, edge elements, complex values | None | Needs decision: complex results | Phase 4 (2D), Phase 5 (3D) |
 | HFSS (FEM full-wave, eigenmode) | Nedelec elements, complex fields | None | Needs decision: complex results | Phase 6 |
-| Lumerical (FDTD, mode solvers) | Explicit time-domain EM | None | Needs decision: convergence of non-iterative stages | Later |
-| Zemax OpticStudio (sequential) | Deterministic ray trace | None | Needs decision: convergence of non-iterative stages | Phase 6 |
+| Lumerical (FDTD, mode solvers) | Explicit time-domain EM | None | Needs decision: verification record of methods that solve no system | Later |
+| Zemax OpticStudio (sequential) | Deterministic ray trace | None | Needs decision: verification record of methods that solve no system | Phase 6 |
 | Speos (non-sequential) | Monte Carlo ray tracing | None | Needs decision: random numbers | Later |
 | Mechanical acoustics | Helmholtz equation, acoustic modes | None | Needs decision: complex results | Phase 2 |
 | Workbench thermal to structural | One-way load transfer | `thermoelastic_solid`, same mesh | Fits | Today |

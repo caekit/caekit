@@ -177,7 +177,7 @@ hand-derived values in `criteria`, and the harness judges a direct solver with
 | Collection matrices | `scripts/fetch-matrices.mjs`: pinned SHA-256 manifest, gitignored cache, loud failure on mismatch; read by `#[ignore]` local tests | run-wasi.mjs preopens only `examples/` and passes no environment [V], so these cannot run in WASI CI unless embedded |
 | Golden hashes | Committed constants next to the test that checks them, each with the rule that it changes only with a stated reason | Bitwise equal natively and under WASI |
 | Matrix-level timings | Local harness in the conformance crate; caekit-bench times only whole models [V] | Speed is compared only after accuracy passes |
-| Direct-solver stop reasons | A new `StopReason` variant (or stage record) is additive, so update docs/model.md, the TypeScript declarations and CHANGELOG [V]. `harness::Run` already carries the breakdown pivot that C8 checks | Settles the ROADMAP open decision "Convergence of non-iterative stages" |
+| Direct-solver stop reasons | A new `StopReason` variant (or stage record) is additive, so update docs/model.md, the TypeScript declarations and CHANGELOG [V]. `harness::Run` already carries the breakdown pivot that C8 checks | Follows the ROADMAP decision on [stage verification records](ROADMAP.md#decisions-taken), which settled the open decision "Convergence of non-iterative stages" |
 
 ## 5. Decisions
 

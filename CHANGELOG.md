@@ -79,7 +79,10 @@ version 1 of the model document keeps its meaning across all of them.
   offers one method per capability and no method selection, and advanced methods
   (quadratic tetrahedra, higher-order and adaptive time stepping, other model dimensions
   and flow methods) arrive after the release together with their benchmark-driven
-  automatic selection. `docs/CAPABILITIES.md` shows the status of each
+  automatic selection. The open decision on the convergence of non-iterative stages is
+  settled: every stage keeps the common `Convergence` record, and each method adds its own
+  verification metrics in optional, documented fields, so no open decision blocks the
+  release any more. `docs/CAPABILITIES.md` shows the status of each
   release capability today.
 
 [Unreleased]: https://github.com/caekit/caekit/commits/master
