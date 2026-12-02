@@ -18,32 +18,53 @@ verified capability at a time. [VISION.md](VISION.md) gives the mission and the 
 - The differentiator is transparency, not feature count: true residuals, signed balances,
   model digests, and no fields from a run that did not converge.
 
+The first release, 0.1.0, is defined by [ten engineering capabilities](#3-the-ten-release-capabilities)
+that must be verified, documented, benchmarked and available from Rust, the command line,
+Python and WebAssembly before it is published.
+
 ## Priorities
 
-Decided: work follows these eight priorities. Work on a later priority does not displace
+Decided: work follows these seven priorities. Work on a later priority does not displace
 open work on an earlier one. Within a priority, the list order is the order of the work,
-subject to the prerequisites that each item names.
+subject to the prerequisites that each item names. A method or a capability carries its
+own tests and benchmark from the change that adds it
+([acceptance criteria](#acceptance-criteria-for-a-capability)); priority 2 is the
+workspace-wide part of verification and benchmarking, not a later substitute for it.
 
 | Order | Priority | What it means |
 | --- | --- | --- |
-| 1 | [Mature and verify existing capabilities](#1-mature-and-verify-existing-capabilities) | Close the verification gaps of what exists, measure its speed, and build the core numerics that later work depends on |
-| 2 | [Usability, public APIs and integration](#2-usability-public-apis-and-integration) | Make CAEKit easy to discover, call and connect: schemas, capability discovery, mesh import and result export, a reviewed API |
-| 3 | [Reliable, installable packages](#3-reliable-installable-packages) | Publish to crates.io, PyPI, npm and GitHub Releases from one approved tag |
-| 4 | [Practical engineering and integration examples](#4-practical-engineering-and-integration-examples) | Executed examples of direct use and of embedding |
-| 5 | [Expand engineering capabilities incrementally](#5-expand-engineering-capabilities-incrementally) | New physics and elements, in phases ordered by their prerequisites |
-| 6 | [Composable multiphysics and general-purpose coupling](#6-composable-multiphysics-and-general-purpose-coupling) | Couple physics from verified parts instead of one hand-written kind per combination |
-| 7 | [Scalability and performance](#7-scalability-and-performance) | Parallel backends and large models, checked against the serial reference path |
-| 8 | [Optional graphical interfaces](#8-optional-graphical-interfaces) | Considered later, as a consumer of the packages |
+| 1 | [Numerical core maturation](#1-numerical-core-maturation) | The sparse direct solver, finite-element building blocks, an eigen solver, a time integrator and a Newton driver: the numerics that the release capabilities need |
+| 2 | [Verification and benchmarking](#2-verification-and-benchmarking) | Benchmark models, the conformance suite on every new solver, and the closing of the verification gaps of what exists |
+| 3 | [The ten release capabilities](#3-the-ten-release-capabilities) | Implement and mature ten capabilities in structures, heat transfer, flow and electrostatics until each meets the acceptance criteria |
+| 4 | [API, usability and integration](#4-api-usability-and-integration) | Schemas, capability discovery, mesh import and result export, covering the ten capabilities on every surface |
+| 5 | [Documentation and executable examples](#5-documentation-and-executable-examples) | An executed worked example for each release capability, and documentation that is true for the release |
+| 6 | [Release 0.1.0](#6-release-010) | Publish to crates.io, PyPI, npm and GitHub Releases from one approved tag, once priorities 1 to 5 are done |
+| 7 | [Expansion after 0.1.0](#7-expansion-after-010) | Further capabilities in phases, general-purpose coupling, scalability, more examples and, later, optional graphical interfaces |
+
+**Why this order.** Each release capability that does not exist yet needs numerics that
+`caekit-numerics` lacks today, so the numerical core comes first and is verified before
+anything is built on it. The release then covers the basic problems of structures, heat
+transfer, flow and electrostatics, so that its first users can apply it to real work and
+their feedback can shape priority 7.
+
+**What moved before the release.** The ten capabilities bring forward work that earlier
+versions of this page placed after the release: electrostatics, the eigen solver, mass
+matrices and quadratic triangles (formerly Phase 1); structural modal analysis, the time
+integrator and transient conduction (formerly Phase 2); the Newton driver (formerly
+Phase 4); and two-dimensional Taylor-Hood flow (formerly Phase 5). With them, the
+maintainer settled the open decision on the convergence of non-iterative stages as the
+[stage verification records](#decisions-taken) and took [six decisions](#decisions-for-release-010)
+for the release. Nothing else was dropped or moved.
 
 **Relation to the decision on accuracy and speed.** The earlier decision that accuracy
 comes first, speed second and breadth third still holds within these priorities:
 
 | Concern | Where it lives now |
 | --- | --- |
-| Accuracy | Priority 1, and the accuracy and verification criteria of every capability. Every method meets its independent reference, its refinement order and its true residual before anything is built on it. |
-| Speed of each method | Priority 1 for what exists, and the performance criterion of every capability. Every numerical method has a benchmark, measured with `caekit-bench` and recorded in [benchmarks.md](benchmarks.md) with the hardware, operating system, toolchain and command ([AGENTS.md section 4](../AGENTS.md#4-evidence)). A change that slows a recorded benchmark states the measured cost and the reason. Speed comes first from algorithms on the serial reference path. |
-| Scale | Priority 7: parallel execution stays an [open decision](#open-decisions). |
-| Breadth | Priorities 5 and 6. A phase that adds physics starts only when the numerics it needs are verified and measured. The most demanding capabilities may use a specialised method instead of a general one. |
+| Accuracy | Priorities 1 and 2, and the accuracy and verification criteria of every capability. Every method meets its independent reference, its refinement order and its true residual before anything is built on it. |
+| Speed of each method | Priorities 1 and 2 for the numerics and what exists, and the performance criterion of every capability. Every numerical method has a benchmark, measured with `caekit-bench` and recorded in [benchmarks.md](benchmarks.md) with the hardware, operating system, toolchain and command ([AGENTS.md section 4](../AGENTS.md#4-evidence)). A change that slows a recorded benchmark states the measured cost and the reason. Speed comes first from algorithms on the serial reference path. |
+| Scale | [Priority 7](#scalability-and-performance): parallel execution stays an [open decision](#open-decisions). |
+| Breadth | Priority 3 for the ten release capabilities, then [priority 7](#capability-expansion-in-phases). A capability starts only when the numerics it needs are verified and measured. The most demanding capabilities may use a specialised method instead of a general one. |
 
 ## Principles that do not change
 
@@ -64,6 +85,32 @@ and this page relaxes none of them. These rules shape the order of the plan most
   and any future graphical interface consume the documents and contain no physics
   ([ARCHITECTURE.md](ARCHITECTURE.md#layers-and-their-roles)).
 
+## Required accuracy at minimum cost
+
+Decided: CAEKit should reach the required accuracy with the least execution time and the
+least memory. This principle guides every choice of method, such as an element order, a
+linear solver, a discretization, the dimension of a model or a time step, and it relaxes no
+rule of [AGENTS.md](../AGENTS.md).
+
+- **Benchmark-driven.** Where CAEKit offers more than one method for a problem, the
+  methods are compared on the same reference problems at equivalent measured accuracy,
+  and their execution time and peak memory are recorded in [benchmarks.md](benchmarks.md)
+  with the hardware, operating system, toolchain and command. The accuracy is measured
+  against the analytical reference of the problem, not estimated.
+- **One method per capability in 0.1.0.** Release 0.1.0 offers one method for each
+  capability, the simplest one that meets its acceptance criteria, and no field that
+  selects a method, an element order or a time scheme.
+- **Advanced methods arrive with their selection.** Alternative methods, such as quadratic
+  elements, higher-order time schemes, adaptive time steps, other model dimensions or
+  other discretizations, arrive after 0.1.0 together with automatic selection from the
+  characteristics, size and target accuracy of a problem, and with a manual choice wherever
+  one applies ([priority 7](#benchmark-driven-method-selection)). None of them is a
+  requirement of release 0.1.0. A model that names no method keeps the 0.1.0 method, so
+  earlier documents keep their meaning and digests.
+- **Every method stands on its own.** Each method meets the
+  [acceptance criteria](#acceptance-criteria-for-a-capability) by itself, and the report
+  names the method that ran.
+
 ## Acceptance criteria for a capability
 
 A capability becomes Implemented in [CAPABILITIES.md](CAPABILITIES.md) only when it meets
@@ -81,19 +128,84 @@ AGENTS.md is authoritative and this table is corrected.
 | Documentation | Its physics page (assumptions, equations, discretization, reference, measured errors, commands), its entry in [CAPABILITIES.md](CAPABILITIES.md) with supported and unsupported conditions, its outputs and stages in [model.md](model.md), the README, [llms.txt](../llms.txt), [provenance.md](provenance.md) and the changelog. |
 | Testing | `crates/caekit/tests/<kind>.rs` with the reference, the refinement study and rejected inputs; the command-line reference case; the native and WASI comparison in `scripts/verify-reference-cases.mjs`; the Python and WebAssembly package tests, which solve every saved model. |
 
-## 1. Mature and verify existing capabilities
+**Release gate.** Release 0.1.0 needs each of the ten capabilities of
+[priority 3](#3-the-ten-release-capabilities) to be Implemented, not Experimental, in
+[CAPABILITIES.md](CAPABILITIES.md). Beyond the criteria above, each one has, before the
+release: a refined benchmark model recorded in [benchmarks.md](benchmarks.md), not only
+its reference model; an entry in the JSON Schema and the capability listing of
+[priority 4](#4-api-usability-and-integration); and an executed worked example of
+[priority 5](#5-documentation-and-executable-examples). A benchmark records a measurement
+and sets no speed target.
 
-The capabilities that exist today are listed in [CAPABILITIES.md](CAPABILITIES.md). In
-order:
+## 1. Numerical core maturation
+
+`caekit-numerics` holds one solver today, a Jacobi-preconditioned conjugate gradient for
+symmetric positive definite systems. The release capabilities need more. In order:
 
 1. **A core conformance suite**, written before the solver it tests: every solver returns
    a verified answer or an honest refusal, never a wrong one
    ([accepted; its generated tier runs for the conjugate gradient](conformance.md)).
-2. **Benchmark models**: refined versions of the reference models, generated by a script,
+2. **An in-house sparse direct solver** ([decided](#decisions-taken)), built in this order:
+   1. Fill-reducing ordering (approximate minimum degree) and symbolic analysis.
+   2. Simplicial LDLᵀ for symmetric positive definite systems: elasticity, conduction,
+      electrostatics and the shifted systems of the eigen solver.
+   3. Pivoting for symmetric indefinite systems: the Stokes saddle point of laminar flow,
+      later contact and mixed formulations.
+   4. LU for nonsymmetric systems: the Newton steps of laminar flow.
+   5. Supernodal factorization, once the benchmarks show that the simplicial
+      factorization limits the reference models. It is not a release requirement.
+3. **Finite-element building blocks** in a new crate `caekit-fem`, below the domain crates:
+   shape functions and quadrature for linear tetrahedra and for linear and quadratic
+   triangles,
+   generic scalar and vector operators, and consistent mass and heat-capacity matrices;
+   and a two-dimensional triangular mesh type in `caekit-mesh`. An existing kind moves to
+   `caekit-fem` only if its reports stay bitwise identical. Quadratic tetrahedra follow
+   after 0.1.0 ([decision R1](#decisions-for-release-010)).
+4. **A generalized symmetric eigen solver** for the lowest eigenpairs of `K x = λ M x`, by
+   shift-invert on the LDLᵀ factorization (Lanczos with full reorthogonalization, or
+   subspace iteration). Its starting vectors are fixed by a stated rule instead of drawn at
+   random, and it uses only correctly rounded operations, so that native and WASI results
+   agree.
+5. **A fixed-step implicit time integrator** for first-order systems `C ẏ + K y = f(t)`:
+   backward Euler. Higher-order schemes and adaptive steps follow after 0.1.0
+   ([decision R6](#decisions-for-release-010)).
+6. **A Newton driver** with line search for stationary nonlinear systems, reporting one
+   `Convergence` per iteration with the recomputed nonlinear residual. Load stepping
+   follows in [Phase 4](#phase-4-nonlinear-framework).
+
+Krylov solvers with ILU (GMRES or BiCGStab) are not needed for the release models, which
+the direct solver covers; they stay in [Phase 1](#phase-1-elements-solvers-and-dc-conduction).
+
+- **Prerequisites:** the crate layout of `caekit-fem` accepted in
+  [ARCHITECTURE.md](ARCHITECTURE.md).
+- **Exit criteria:**
+  - The conformance suite passes on the existing conjugate gradient and on every new
+    solver.
+  - The direct solver gives bitwise-identical results on every CI host and under WASI, and
+    agrees with the existing conjugate gradient on every reference model that both solve.
+  - Each direct-solver stage has a recorded benchmark before the next stage starts.
+  - Every new stage reports the common `Convergence` record and its method's metrics, as
+    the [stage verification records](#decisions-taken) decide: a direct stage its threshold,
+    its stop reasons (pivot breakdown) and the recomputed residual ‖b − Ax‖; an eigen
+    stage its threshold, its stop reasons, the recomputed residual ‖Kx − λMx‖ of every
+    returned pair and the departure from M-orthonormality; a Newton stage the nonlinear
+    residual of every iteration. All of them are defined in [model.md](model.md).
+  - The eigen solver reproduces a generated pencil whose discrete eigenvalues are known in
+    closed form, such as the one-dimensional Laplacian with a consistent mass matrix.
+  - Shape functions reproduce polynomials of their degree exactly, each quadrature rule
+    integrates its stated degree exactly, and a mass matrix gives the exact total mass and
+    rigid-body kinetic energy.
+  - The time integrator shows its order on `y′ = −k y`, and the Newton driver shows
+    quadratic convergence on a nonlinear system with a known root.
+
+## 2. Verification and benchmarking
+
+1. **Benchmark models**: refined versions of the reference models, generated by a script,
    large enough that the solve dominates the measured time. The reference models solve in
    about 9 to 120 µs, comparable to parsing them
-   ([benchmarks.md](benchmarks.md#how-far-these-times-can-be-trusted)).
-3. **Close the verification gaps of implemented capabilities.** `elastic_solid` is
+   ([benchmarks.md](benchmarks.md#how-far-these-times-can-be-trusted)). Every capability of
+   priority 3 adds its own benchmark model with the same generator.
+2. **Close the verification gaps of implemented capabilities.** `elastic_solid` is
    verified only on affine fields, which linear tetrahedra reproduce exactly. Add a
    refinement study on a closed-form solution with a curved displacement field and record
    the measured orders of displacement and stress on its physics page. A candidate that
@@ -101,45 +213,219 @@ order:
    body force `b`, with `u_x = 0` on `x = 0`, sliding supports on the four lateral faces
    and a free end. Then `u_y = u_z = 0`, equilibrium gives `σ_xx = b (L − x)`, and
    `u_x = b (L x − x²/2)/(λ + 2μ)`, which linear tetrahedra cannot reproduce exactly.
-4. **An in-house sparse direct solver** ([decided](#decisions-taken)), built in this order:
-   1. Fill-reducing ordering (approximate minimum degree) and symbolic analysis.
-   2. Simplicial LDLᵀ for symmetric positive definite systems.
-   3. Pivoting for symmetric indefinite systems (contact, mixed formulations).
-   4. LU for nonsymmetric systems.
-   5. Supernodal factorization, once the benchmarks show that the simplicial
-      factorization limits the reference models.
+   Measure the stress error of `thermoelastic_solid` on its temperature-gradient case as
+   well; today only its displacement error is measured.
+3. **Finite-element benchmarks** of [conformance.md](conformance.md#2c-fe-discretization-benchmarks):
+   the patch tests first, then NAFEMS T4 and the Lamé cases, and LE1 and LE10 once stress
+   recovery exists ([decision 8](conformance.md#5-decisions)).
+4. **The native and WASI comparison** of every new solver of priority 1, in the
+   conformance suite and in `scripts/verify-reference-cases.mjs`.
+5. **Accuracy-cost records**, by the [principle](#required-accuracy-at-minimum-cost) of
+   required accuracy at minimum cost: for the method of each release capability, the
+   benchmark records the error against the analytical reference at each refinement level,
+   with the execution time and peak memory, in [benchmarks.md](benchmarks.md). These
+   records are the baseline that the advanced methods of
+   [priority 7](#benchmark-driven-method-selection) are compared against.
 
-- **Prerequisites:** the open decision on the convergence of non-iterative stages, for
-  the direct solver.
 - **Exit criteria:**
-  - The conformance suite passes on the existing conjugate gradient.
-  - The direct solver gives bitwise-identical results on every CI host and under WASI, and
-    agrees with the existing conjugate gradient on every reference model that both solve.
-  - Each direct-solver stage has a recorded benchmark before the next stage starts.
-  - Direct stages report a threshold, stop reasons (pivot breakdown) and the recomputed
-    residual ‖b − Ax‖, all defined in [model.md](model.md).
+  - Every existing kind has a benchmark model whose solve dominates its measured time,
+    recorded in [benchmarks.md](benchmarks.md).
   - The elastic refinement study meets its measured order, and CAPABILITIES.md lists
     `elastic_solid` as Implemented without the gap.
+  - The measured stress orders of `elastic_solid` and `thermoelastic_solid` are recorded
+    on their physics pages.
 
-## 2. Usability, public APIs and integration
+## 3. The ten release capabilities
+
+Release 0.1.0 needs these ten capabilities. The minimum scope is what 0.1.0 must support;
+anything beyond it is welcome but does not delay the release. Every capability meets the
+[acceptance criteria](#acceptance-criteria-for-a-capability) and the
+[release gate](#acceptance-criteria-for-a-capability); each entry below names only what
+is specific to it. The current status of each is in [CAPABILITIES.md](CAPABILITIES.md#release-010).
+
+| Capability | Minimum 0.1.0 scope | Builds on |
+| --- | --- | --- |
+| [Linear elastic deformation](#linear-elastic-deformation) | 3D linear elasticity | `elastic_solid` |
+| [Stress and strain analysis](#stress-and-strain-analysis) | 3D static analysis | `elastic_solid`, `thermoelastic_solid` |
+| [Steady-state heat transfer](#steady-state-heat-transfer) | 3D conduction, convection boundaries, multiple materials | `heat_conduction`, `multimaterial_heat_conduction` |
+| [Transient heat transfer](#transient-heat-transfer) | Time-dependent heat conduction | A new kind |
+| [Thermal expansion](#thermal-expansion) | Temperature-induced deformation and stress | `thermoelastic_solid` |
+| [Modal analysis](#modal-analysis) | Natural frequencies and vibration modes | A new kind |
+| [Pressure drop analysis](#pressure-drop-analysis) | Basic pipe and channel flow | `laminar_channel`, and a circular pipe |
+| [Laminar flow](#laminar-flow) | 2D incompressible flow | A new kind |
+| [Electrostatic analysis](#electrostatic-analysis) | Electric potential and field | A new kind |
+| [Conjugate heat transfer](#conjugate-heat-transfer) | Basic fluid-solid heat transfer | `cooling_channel` |
+
+The order of the work follows the prerequisites:
+
+1. The capabilities that exist: steady-state heat transfer, thermal expansion, conjugate
+   heat transfer and the parallel-plate part of pressure drop analysis need a benchmark
+   model and, where missing, measured evidence.
+2. The circular pipe of pressure drop analysis, which needs no new numerics.
+3. Linear elastic deformation and stress and strain analysis, after the gap of
+   [priority 2](#2-verification-and-benchmarking) is closed.
+4. Electrostatic analysis, on the scalar operator of `caekit-fem`.
+5. Transient heat transfer, on the time integrator.
+6. Modal analysis, on the eigen solver.
+7. Laminar flow, on quadratic triangles, LU and the Newton driver.
+
+- **Exit criteria:** CAPABILITIES.md lists all ten capabilities as Implemented, and each
+  meets the release gate except for the work of priorities 4 and 5.
+
+### Linear elastic deformation
+
+| | |
+| --- | --- |
+| Engineering problem | How a three-dimensional part deforms under surface loads, body forces and supports, and which reactions the supports carry |
+| Minimum 0.1.0 scope | Static, isotropic, linear elasticity with small strain and one material on linear tetrahedra. Displacement per component, traction and pressure boundaries, a uniform body force, and supports that remove all six rigid-body modes |
+| Builds on | `elastic_solid` on linear tetrahedra, which is Experimental because its error on curved fields is not measured |
+| Work before the release | The curved-field refinement study of [priority 2](#2-verification-and-benchmarking); a benchmark model; the accuracy-cost record of priority 2 |
+| Not in 0.1.0 | Several materials, anisotropy, contact, large deformation, plasticity, dynamics other than modal analysis, buckling, beams and shells, point loads and elastic supports, quadratic tetrahedra and any selection of element order or solver (planned in [priority 7](#benchmark-driven-method-selection)). Linear tetrahedra are too stiff in bending and near incompressibility; the physics page states the measured error |
+| Technical dependencies | The verification and benchmarking of priority 2 |
+| Specific acceptance | The existing patch test and load integrals; the curved-field reference with its measured displacement order (2 in the L2 norm expected for linear elements) |
+| Decisions | [R1](#decisions-for-release-010), decided |
+
+### Stress and strain analysis
+
+| | |
+| --- | --- |
+| Engineering problem | The stresses and strains in a statically loaded three-dimensional part, to compare them with allowable values and locate their peaks |
+| Minimum 0.1.0 scope | The Cauchy stress tensor, the von Mises stress, the small-strain tensor and the principal stresses of the static analysis of [linear elastic deformation](#linear-elastic-deformation) and of [thermal expansion](#thermal-expansion), at cell centroids, with the strain energy and the support reactions |
+| Builds on | The `cauchy_stress`, `von_mises_stress` and `elastic_energy` outputs of `elastic_solid` and `thermoelastic_solid`. Strain and principal-stress outputs are new; they are additive outputs, so existing reports and digests do not change |
+| Work before the release | Strain and principal-stress outputs with a stated ordering and sign convention (tension positive); the measured stress and strain orders; a second reference with a stress gradient in more than one direction |
+| Not in 0.1.0 | Nodal stress recovery (averaging or superconvergent patch recovery), stress linearization, failure criteria other than von Mises, fatigue. At re-entrant corners and point supports the stress is singular and does not converge; the physics page states this |
+| Technical dependencies | Linear elastic deformation; the stress refinement of priority 2 |
+| Specific acceptance | On the curved-field reference, `σ_xx = b (L − x)` and `ε_xx = b (L − x)/(λ + 2μ)` with their measured orders (1 expected for cell values of linear tetrahedra); the Lamé solution of a thick-walled cylinder under internal pressure; a balance of the strain energy against half the work of the applied loads and the support reactions (Clapeyron's theorem), with signed terms |
+| Decisions | [R1](#decisions-for-release-010), decided |
+
+### Steady-state heat transfer
+
+| | |
+| --- | --- |
+| Engineering problem | The temperatures, heat fluxes and heat rates in a solid part or an assembly of materials with fixed temperatures, applied heat flux, surface convection and internal heat generation |
+| Minimum 0.1.0 scope | Steady three-dimensional conduction on tetrahedra; one or several isotropic materials of constant conductivity in ideal contact; temperature, heat flux, insulation and convection boundaries; a uniform heat source per region |
+| Builds on | `heat_conduction` and `multimaterial_heat_conduction`, both Implemented |
+| Work before the release | A benchmark model for each kind; a worked example for `multimaterial_heat_conduction`, which has none |
+| Not in 0.1.0 | Temperature-dependent or anisotropic conductivity, radiation, contact resistance and nonconforming interfaces, spatially varying flux or source |
+| Technical dependencies | The benchmark generator of priority 2 |
+| Specific acceptance | The existing references: linear profile, flux with convection, parabolic profile with a source, a two-layer and a curved two-material profile, with measured second-order temperature and first-order flux convergence; regional and interface balances |
+| Decisions | None |
+
+### Transient heat transfer
+
+| | |
+| --- | --- |
+| Engineering problem | How the temperatures of a part evolve after a change of boundary temperature, heat flux, convection or heat generation, such as heat-up and cool-down times |
+| Minimum 0.1.0 scope | Transient three-dimensional conduction `ρ c_p ∂T/∂t = ∇·(k ∇T) + q` on tetrahedra; one or several materials with constant conductivity, density and specific heat; a uniform initial temperature or an initial nodal field; the boundary conditions of steady-state heat transfer, constant in time; a fixed time step with backward Euler; the temperature field, boundary heat rates and stored energy at requested times, at most a stated number of them, inline in the report; one `Convergence` per time step |
+| Builds on | A new additive kind on the conduction assembly and the heat-capacity matrix |
+| Work before the release | The kind, its outputs at requested times, its stage records and its balances |
+| Not in 0.1.0 | Boundary values that vary in time, higher-order time schemes and adaptive time steps (planned in [priority 7](#benchmark-driven-method-selection)), phase change, temperature-dependent properties, radiation, moving sources, thermal stress during the transient |
+| Technical dependencies | The time integrator and the heat-capacity matrix of priority 1 |
+| Specific acceptance | A slab with fixed face temperatures `T_s`, insulated lateral faces and an initial field `T_s + A sin(π x/L)`, whose exact solution is `T_s + A sin(π x/L) exp(−π² α t/L²)` with `α = k/(ρ c_p)`; the measured temporal order (1 for backward Euler) and spatial order (2); the steady solution of steady-state heat transfer as the long-time limit; per step, the change of stored energy equals the net boundary inflow and the generation over the step, as signed terms; a run that stops at a step returns no fields |
+| Decisions | [R6](#decisions-for-release-010), decided. Long histories beyond the requested times stay with the open decision on large fields and series |
+
+### Thermal expansion
+
+| | |
+| --- | --- |
+| Engineering problem | The deformation and stress that a temperature field causes in a part that cannot expand freely |
+| Minimum 0.1.0 scope | Steady conduction followed by one-way thermoelastic equilibrium on the same tetrahedral mesh; one material with a constant expansion coefficient and a stress-free reference temperature; the thermal conditions of steady-state heat transfer and the mechanical conditions of linear elastic deformation |
+| Builds on | `thermoelastic_solid`, Implemented |
+| Work before the release | The measured stress order of priority 2; the strain outputs of [stress and strain analysis](#stress-and-strain-analysis), with the thermal strain reported separately from the total; a benchmark model; a worked example, since it has none today |
+| Not in 0.1.0 | Several materials, temperature-dependent properties, deformation feeding back into heat flow, thermal stress during a transient |
+| Technical dependencies | Steady-state heat transfer, linear elastic deformation, stress and strain analysis |
+| Specific acceptance | The existing stress-free expansion, restrained expansion and temperature-gradient references, with the measured displacement and stress orders |
+| Decisions | [R1](#decisions-for-release-010), decided |
+
+### Modal analysis
+
+| | |
+| --- | --- |
+| Engineering problem | The natural frequencies and vibration mode shapes of a three-dimensional part, to keep them away from the frequencies that excite it |
+| Minimum 0.1.0 scope | Undamped free vibration of an isotropic linear elastic solid on linear tetrahedra with a consistent mass matrix from the density; the displacement supports of linear elastic deformation, or none; the lowest requested number of modes; natural frequencies in Hz, mass-normalized mode shapes, and participation factors and effective masses per global direction |
+| Builds on | A new additive kind on the stiffness of `elastic_solid` and a new mass matrix |
+| Work before the release | The kind, its outputs, the ordering and sign rule of its modes, its stage records and its balances |
+| Not in 0.1.0 | Damping, prestress, rotating parts, harmonic and transient response, buckling, acoustic modes, beams and shells, modes in a frequency band, lumped masses |
+| Technical dependencies | The eigen solver, LDLᵀ and the mass matrix of priority 1; linear elastic deformation |
+| Specific acceptance | A prismatic bar fixed at one end with sliding supports on its lateral faces, whose axial modes, identified by their shapes, have `ω_n = (2n − 1) π/(2L) √((λ + 2μ)/ρ)`, with the measured eigenvalue order (2 expected for linear tetrahedra) and frequencies that approach the exact ones from above, as a consistent mass matrix gives; six zero frequencies, to a stated threshold, for a body without supports; the exact total mass; the recomputed residual ‖Kφ − ω²Mφ‖ of every mode; per mode, the signed balance of kinetic against strain energy, `ω² φᵀMφ/2 − φᵀKφ/2`, closes, and the sum of the effective masses is reported against the total mass as a ratio, not as a balance; a stated ordering, normalization and sign rule, also for repeated frequencies |
+| Decisions | [R1](#decisions-for-release-010) and [R2](#decisions-for-release-010), and the [stage verification records](#decisions-taken), all decided |
+
+### Pressure drop analysis
+
+| | |
+| --- | --- |
+| Engineering problem | The pressure loss for a given flow, or the flow for a given pressure difference, in a straight pipe or a narrow channel |
+| Minimum 0.1.0 scope | Steady, fully developed, laminar flow of an incompressible Newtonian fluid in a circular pipe and between parallel plates; a pressure drive or a volume-flow drive; pressure loss, flow rates, velocity profile, wall shear and Reynolds number |
+| Builds on | `laminar_channel` for parallel plates, Implemented. The circular pipe is new: an additive kind, or an optional cross-section field whose absence keeps today's plates and digests |
+| Work before the release | The circular pipe on a radial line mesh; an optional Reynolds limit for the pipe and the channel, absent by default, beyond which the run stops with a stated stop reason and returns no fields; a benchmark model for each geometry |
+| Not in 0.1.0 | Turbulent and transitional flow, entrance length, fittings and other minor losses, rough walls, ducts other than circular pipes and parallel plates, pipe networks, compressibility, non-Newtonian fluids. Without the optional limit, the solver does not check that the flow is laminar, and the physics page states the limit |
+| Technical dependencies | None beyond the existing line meshes and solvers |
+| Specific acceptance | Hagen-Poiseuille, `Δp = 128 μ L Q/(π D⁴)` with the parabolic profile, and the measured order of the radial discretization; the axial balance of the pressure force against the wall shear force; both drives |
+| Decisions | [R4](#decisions-for-release-010), decided |
+
+### Laminar flow
+
+| | |
+| --- | --- |
+| Engineering problem | The velocity and pressure of a slow, viscous flow in a two-dimensional geometry, such as a channel with a step or an obstacle, or a driven cavity, and the forces on its walls |
+| Minimum 0.1.0 scope | Steady two-dimensional incompressible Navier-Stokes flow of a Newtonian fluid with constant density and viscosity, with Stokes flow as its limit; Taylor-Hood triangles (quadratic velocity, linear pressure); no-slip walls with an optional tangential wall velocity, prescribed inlet velocity as a uniform value or as nodal values, prescribed outlet pressure or a traction-free outlet, and symmetry lines; velocity and pressure fields, the flow rate through each boundary and the force on each wall |
+| Builds on | A new additive kind in `caekit-fluids` on `caekit-fem` ([R3](#decisions-for-release-010)). The absence of a method field means Taylor-Hood, so a later finite-volume method can be added as an option without changing the meaning of existing documents |
+| Work before the release | The kind, its conditions, outputs, stage records and balances |
+| Not in 0.1.0 | Transient flow, turbulence, three dimensions, heat transfer in the flow, compressibility, free surfaces, non-Newtonian fluids, stabilized formulations. Without stabilization, the Galerkin formulation fails at high cell Reynolds numbers: Newton may then not converge and the run returns no field. The physics page states the measured limit |
+| Technical dependencies | Quadratic triangles and the triangular mesh, pivoted LDLᵀ, LU and the Newton driver of priority 1 |
+| Specific acceptance | Plane Poiseuille and Couette flows, which lie in the Taylor-Hood space and are reproduced to rounding; the Kovasznay flow, an exact Navier-Stokes solution, with measured orders (3 for velocity and 2 for pressure in the L2 norm expected); quadratic Newton convergence; signed mass and momentum balances over the boundaries; the measured discrete divergence |
+| Decisions | [R3](#decisions-for-release-010), decided. The open decision on a reference rule for flows without a closed form is not needed while every reference is an exact solution |
+
+### Electrostatic analysis
+
+| | |
+| --- | --- |
+| Engineering problem | The electric potential, electric field and electrode charges in insulating materials between electrodes, and the capacitance of an electrode arrangement |
+| Minimum 0.1.0 scope | Three-dimensional linear electrostatics `−∇·(ε ∇φ) = ρ_v` with `E = −∇φ` on tetrahedra; one or several isotropic dielectrics of constant permittivity; fixed-potential electrodes, a surface charge density, and zero normal electric displacement where nothing is assigned; a uniform volume charge per region; potential, electric field, electric displacement, the charge of each electrode, the capacitance between two electrodes and the field energy |
+| Builds on | A new additive kind in a new crate `caekit-electromagnetics`, on the scalar operator of `caekit-fem`, because a domain crate cannot use the conduction operator of `caekit-thermal` |
+| Work before the release | The crate, the kind, its conditions and outputs, and its balances |
+| Not in 0.1.0 | DC conduction ([Phase 1](#phase-1-elements-solvers-and-dc-conduction)), anisotropic or field-dependent permittivity, floating electrodes, unbounded domains other than by truncation at a stated boundary, time-varying fields, magnetics, forces on conductors |
+| Technical dependencies | `caekit-fem` and LDLᵀ of priority 1, or the existing conjugate gradient |
+| Specific acceptance | A parallel-plate capacitor, reproduced exactly; two dielectric layers in series; a coaxial capacitor, `φ(r) = V ln(r_o/r)/ln(r_o/r_i)` with capacitance `2π ε/ln(r_o/r_i)` per unit length, with measured orders (2 for potential, 1 for field); Gauss's law as a signed balance, in which the electrode and boundary charges and the volume charge sum to zero; the field energy against `C V²/2` |
+| Decisions | None beyond the crate layout in [ARCHITECTURE.md](ARCHITECTURE.md) |
+
+### Conjugate heat transfer
+
+| | |
+| --- | --- |
+| Engineering problem | How much heat a coolant removes from a heated solid wall, and the temperatures of the coolant and the wall |
+| Minimum 0.1.0 scope | Laminar channel flow, wall conduction and coolant energy transport, coupled two-way across nonmatching meshes with a supplied film coefficient: today's `cooling_channel` ([R5](#decisions-for-release-010)) |
+| Builds on | `cooling_channel`, Implemented |
+| Work before the release | A benchmark model; a worked example, since it has none today |
+| Not in 0.1.0 | A film coefficient computed from the flow, heat flux or convection on the hot face, a resolved two- or three-dimensional conjugate solve and the selection between 1D, 2D and 3D models (planned in [priority 7](#benchmark-driven-method-selection)), turbulence, temperature-dependent properties, phase change |
+| Technical dependencies | Pressure drop analysis and steady-state heat transfer |
+| Specific acceptance | The existing thermal-circuit reference, the closing energy balances and the first-order refinement of the upwind energy equation |
+| Decisions | [R5](#decisions-for-release-010), decided |
+
+## 4. API, usability and integration
 
 1. **A machine-readable model schema.** A JSON Schema of model version 1 and result
-   version 1, shipped with the packages, so that editors, form builders and AI tools can
-   write valid documents without reading Rust. The schema describes structure only:
-   positivity, mesh topology and the consistency of regions stay in `check`, which remains
-   authoritative. How the schema is produced is an [open decision](#open-decisions).
+   version 1, covering the ten release capabilities and shipped with the packages, so that
+   editors, form builders and AI tools can write valid documents without reading Rust. The
+   schema describes structure only: positivity, mesh topology and the consistency of
+   regions stay in `check`, which remains authoritative. How the schema is produced is an
+   [open decision](#open-decisions).
 2. **Capability discovery.** One call on every surface (Rust, the command line, Python and
    JavaScript) that lists the physics kinds with their outputs, stages and units as a JSON
    document. It is derived from the same constants that validation uses (the `OUTPUTS`
    constants behind `Physics::supports`), so it cannot drift from what `check` accepts. A
    new document needs its own versioning, which the same open decision covers.
 3. **Mesh import and result export**, in a new crate `caekit-formats` with parsers and
-   writers that work on strings or bytes and do no file I/O: Gmsh MSH 4.1 import (the file
-   format only, no Gmsh code) and VTU export for viewers such as ParaView, available from
-   all three surfaces.
-4. **A review of the public Rust API before 1.0**: which lower-crate types `caekit`
+   writers that work on strings or bytes and do no file I/O: Gmsh MSH 4.1 import of
+   tetrahedral and triangular meshes (the file format only, no Gmsh code) and VTU export
+   for viewers such as ParaView, including mode shapes and the fields at requested times,
+   available from all three surfaces.
+4. **Every release capability on every surface**: the Rust API, the command line, Python
+   and WebAssembly, with TypeScript declarations of its outputs and the package tests that
+   solve every saved model.
+5. **A review of the public Rust API before 1.0**: which lower-crate types `caekit`
    re-exports, how bindings map `Error` variants, and the semver policy for the 1.x
-   series.
+   series. It is not a release gate for 0.1.0.
 
 - **Prerequisites:** the open decision on the machine-readable schema, for items 1 and 2;
   the crate layout accepted in [ARCHITECTURE.md](ARCHITECTURE.md), for item 3.
@@ -151,37 +437,52 @@ order:
   - Mesh import and export pass round-trip tests, and imported meshes give the same reports
     as the equivalent inline meshes.
 
-## 3. Reliable, installable packages
+## 5. Documentation and executable examples
+
+The physics page, the model documentation and the capability entry of each capability are
+written in the change that adds it ([AGENTS.md section 3](../AGENTS.md#3-documentation-is-part-of-the-change));
+this priority does not defer them. In order:
+
+1. **Worked examples** of direct use and of embedding, one per surface:
+   [examples.md](examples.md). The Rust, Python and JavaScript examples check their result
+   against a closed-form value; the shell example shows exit-code handling. Done in this
+   form.
+2. **One worked example per release capability**, starting with those that have none
+   ([CAPABILITIES.md](CAPABILITIES.md) lists them), in the form of
+   [examples.md](examples.md).
+3. **A documentation review for the release**: README.md, CAPABILITIES.md, llms.txt and the
+   package READMEs present the ten capabilities with their status, their supported and
+   unsupported conditions and their evidence, and advertise nothing more.
+
+- **Exit criteria:** every release capability has a worked example that runs in CI from the
+  page that shows it and states the independent check of its result; a shell example relies
+  only on behaviour that the command-line tests cover; `node scripts/check-docs.mjs` passes.
+
+## 6. Release 0.1.0
 
 1. **Release 0.1.0** following [RELEASING.md](RELEASING.md): the crates on crates.io, the
    Python wheels on PyPI, the npm package and the command-line binaries on GitHub
-   Releases, from one tag approved by a maintainer.
-2. **Trusted publishing** on every registry after the first release, as RELEASING.md
-   describes.
+   Releases, from one tag approved by a maintainer. Right after it, every registry moves
+   to trusted publishing, as RELEASING.md describes; crates.io and npm accept a trusted
+   publisher only for a package that already exists.
 
-- **Prerequisites:** the one-time setup in RELEASING.md, done by a maintainer.
+- **Prerequisites:** the exit criteria of priorities 1 to 5, including the
+  [release gate](#acceptance-criteria-for-a-capability) for each of the ten capabilities;
+  the one-time setup in RELEASING.md, done by a maintainer.
 - **Exit criteria:**
   - The release workflow's tests pass on the published artifacts: the Python tests on the
     installed wheels and the smoke test of the packed npm package.
   - The pre-release note leaves the README, and the install commands of the README work
     on a clean machine.
 
-## 4. Practical engineering and integration examples
+## 7. Expansion after 0.1.0
 
-1. **Worked examples** of direct use and of embedding, one per surface:
-   [examples.md](examples.md). The Rust, Python and JavaScript examples check their result
-   against a closed-form value; the shell example shows exit-code handling. Done in this
-   form; extend it as capabilities arrive.
-2. **One worked example per implemented capability**, starting with those that have none
-   ([CAPABILITIES.md](CAPABILITIES.md) lists them).
-3. **A browser example** with a test that runs it, once the documentation tests can run
-   `html` blocks.
+After the release, work continues in this order: capability expansion in phases,
+general-purpose coupling, then scalability. Benchmark-driven method selection follows as
+its prerequisites arrive. Examples grow with every capability and with the feedback of
+users. Graphical interfaces are considered last.
 
-- **Exit criteria:** every Rust, Python and JavaScript example runs in CI from the page
-  that shows it and states the independent check of its result; a shell example relies
-  only on behaviour that the command-line tests cover.
-
-## 5. Expand engineering capabilities incrementally
+### Capability expansion in phases
 
 New physics arrives in phases ordered by prerequisites.
 
@@ -194,45 +495,38 @@ New physics arrives in phases ordered by prerequisites.
   reports and `crates/caekit/tests/model_identity.rs` stay unchanged.
 - A new crate follows [where a change belongs](ARCHITECTURE.md#where-a-change-belongs).
 
-### Phase 1: elements, solvers and electrostatics
+#### Phase 1: elements, solvers and DC conduction
 
-- **New crates:**
-  - `caekit-fem`: shape functions, quadrature, and generic scalar and vector operators. It
-    sits below the domain crates.
-  - `caekit-electromagnetics`.
-  - An existing kind moves to `caekit-fem` only if its reports stay bitwise identical.
 - **Deliverables:**
   - GMRES or BiCGStab with ILU.
-  - A generalized eigen solver.
-  - Quadratic tetrahedra, hexahedra, and triangles for 2D and axisymmetric cases.
-  - Mass matrix assembly.
-  - Electrostatics and DC conduction.
-- **Prerequisites:**
-  - Open decision on the convergence of non-iterative stages.
-  - The crate layout accepted in [ARCHITECTURE.md](ARCHITECTURE.md).
+  - Hexahedra, and triangles for plane and axisymmetric solids and heat conduction.
+  - DC conduction in `caekit-electromagnetics`.
+- **Prerequisites:** `caekit-fem` and the triangular mesh of priority 1.
 - **Exit criteria:**
-  - Eigen stages report a threshold, stop reasons and the recomputed residual
-    ‖Kx − λMx‖, defined in [model.md](model.md).
-  - Quadratic elements show the expected order.
-  - References: a coaxial capacitor or slab potential; exact total mass and rigid-body
-    kinetic energy from the mass matrix.
+  - Hexahedra and the plane and axisymmetric triangles show the expected order, and join
+    the accuracy-cost comparisons of priority 2.
+  - The Krylov solvers agree with the direct solver on every reference model that both
+    solve.
+  - References: the resistance `L/(σ A)` of a straight conductor and a two-conductor
+    series path.
 
-### Phase 2: linear dynamics and frequency domain
+#### Phase 2: linear dynamics and frequency domain
 
 - **New crates:** `caekit-acoustics`.
 - **Deliverables:**
-  - Structural and acoustic modal analysis and linear buckling.
+  - Acoustic modal analysis and linear buckling.
   - Harmonic response and response spectrum (mode combination).
   - Helmholtz acoustics.
-  - A fixed-step implicit time integrator, with transient conduction and structural dynamics.
+  - Structural transient dynamics on the time integrator of priority 1.
   - Beams and linear shells (MITC).
   - Bonded contact and MPC with Lagrange multipliers, solved by LDLᵀ.
   - Submodeling through mapped boundary displacements.
   - Lumped thermal networks.
-  - Time and frequency series outputs.
+  - Time and frequency series outputs beyond the requested times of transient heat
+    transfer.
 - **Prerequisites:**
-  - LDLᵀ and LU from priority 1; the eigen solver, the mass matrix and the elements from
-    Phase 1.
+  - LDLᵀ, LU, the eigen solver, the mass matrix and the time integrator from priority 1;
+    modal analysis and transient heat transfer from priority 3; the elements from Phase 1.
   - Open decisions on complex results (including a complex solve) and on large fields and
     series.
 - **Exit criteria:**
@@ -245,9 +539,9 @@ New physics arrives in phases ordered by prerequisites.
     - a hand-computed SRSS combination on a two-mode model
     - a submodel of a linear field reproduces its parent exactly
   - Temporal refinement shows the expected order.
-  - The order and normalization of eigenpairs are documented.
+  - The order and normalization of eigenpairs follow the rule of modal analysis.
 
-### Phase 3: design exploration
+#### Phase 3: design exploration
 
 This phase can run alongside Phase 2.
 
@@ -265,10 +559,10 @@ This phase can run alongside Phase 2.
   - The known minimum of a closed-form objective is found.
   - A surrogate is exact for a polynomial response of matching order.
 
-### Phase 4: nonlinear framework
+#### Phase 4: nonlinear framework
 
 - **Deliverables:**
-  - A Newton driver with load stepping and line search, reporting one `Convergence` per step.
+  - Load stepping for the Newton driver of priority 1, reporting one `Convergence` per step.
   - Then, in order:
     - temperature-dependent properties from cited tables
     - large deflection
@@ -279,7 +573,7 @@ This phase can run alongside Phase 2.
     - nonlinear 2D magnetostatics
     - stress-life fatigue with rainflow counting
 - **Prerequisites:**
-  - The LDLᵀ solver from priority 1.
+  - The LDLᵀ solver and the Newton driver from priority 1.
   - Phase 2 time stepping, for history-dependent models.
   - Open decision on deterministic math.
 - **Exit criteria:**
@@ -293,31 +587,32 @@ This phase can run alongside Phase 2.
     - nonlinear conductivity and permeability in a 1D slab (Kirchhoff transform)
     - a hand-computed Miner sum on an ASTM E1049 rainflow history
 
-### Phase 5: flow and vector fields
+#### Phase 5: flow and vector fields
 
 - **Deliverables:**
   - A 3D unstructured cell-centred FV core with a polyhedral mesh type and import.
-  - Incompressible Navier-Stokes.
-  - 3D conjugate heat transfer.
+  - Three-dimensional and transient incompressible Navier-Stokes, beyond the
+    two-dimensional laminar flow of priority 3.
+  - Resolved 3D conjugate heat transfer.
   - Natural convection (Boussinesq).
-  - Stokes and power-law flow on Taylor-Hood elements.
+  - Power-law flow on Taylor-Hood elements.
   - RANS.
   - Nedelec elements, 3D magnetostatics and eddy current.
 - **Prerequisites:**
-  - LDLᵀ and LU from priority 1; GMRES or BiCGStab and the quadratic elements of
-    Phase 1.
-  - The Phase 2 time integrator.
-  - The Phase 4 Newton driver.
+  - LDLᵀ, LU and the Newton driver from priority 1; GMRES or BiCGStab and the elements
+    of Phase 1.
+  - Laminar flow from priority 3 and the Phase 2 time stepping.
   - Open decisions on the flow reference rule and on complex results.
 - **Exit criteria:**
-  - Kovasznay flow (steady) and Taylor-Green flow (transient) exact solutions.
+  - Kovasznay flow (steady) and Taylor-Green flow (transient) exact solutions on the FV
+    core.
   - Mass, momentum and energy balances close.
   - Magnetostatics: the field of an infinite conductor or a coaxial line.
   - Eddy current: skin depth in a half-space.
   - The MMS order on tetrahedral and polyhedral meshes, and the criteria for RANS and natural
     convection, follow the flow reference rule.
 
-### Phase 6: advanced physics
+#### Phase 6: advanced physics
 
 - **New crates:** particles, kinetics and optics, as the layering requires.
 - **Deliverables:**
@@ -330,11 +625,11 @@ This phase can run alongside Phase 2.
   - Sequential optics.
 - **Prerequisites:**
   - Phase 2 transient, before explicit dynamics.
-  - Phase 4 Newton, before contact.
+  - Phase 4 Newton load stepping, before contact.
   - The Phase 5 FV core, before compressible flow and VOF.
   - Phase 5 Nedelec elements, before EM.
-  - Open decisions on chaotic-run agreement, random numbers (DEM packing) and the convergence
-    of non-iterative stages.
+  - Open decisions on chaotic-run agreement, random numbers (DEM packing) and the
+    verification record of methods that solve no system.
 - **Exit criteria:**
   - Hertz contact.
   - A Westergaard centre crack.
@@ -346,16 +641,60 @@ This phase can run alongside Phase 2.
   - Cavity modes.
   - Thin-lens and paraxial formulas.
 
-## 6. Composable multiphysics and general-purpose coupling
+### Benchmark-driven method selection
+
+This puts the [principle](#required-accuracy-at-minimum-cost) of required accuracy at minimum
+cost into practice. Release 0.1.0 has one method per capability; the advanced methods
+below arrive after it, each together with its automatic selection and, where it applies, a
+manual choice. None of it is a requirement of release 0.1.0. In order:
+
+1. **Adaptive time stepping and a higher-order time scheme** (Crank-Nicolson or BDF2) for
+   transient heat transfer ([R6](#decisions-for-release-010)): the step grows where the
+   solution changes slowly and shrinks where it changes fast, controlled by a local error
+   estimate, so that a stated accuracy is kept with fewer steps.
+2. **Quadratic tetrahedra with automatic selection of the element order** for the
+   structural capabilities ([R1](#decisions-for-release-010)), from the characteristics,
+   size and target accuracy of a problem. They must reproduce quadratic fields exactly and
+   show the expected orders: 3 for displacement, 2 for cell stress and 4 for eigenvalues.
+   Whether the heat stage of `thermoelastic_solid` on a quadratic mesh also uses quadratic
+   elements is settled by the same comparison.
+3. **Selection between 1D, 2D and 3D conjugate heat transfer models**
+   ([R5](#decisions-for-release-010)), once the resolved models of Phase 5 exist.
+4. **Selection between finite-element and finite-volume flow methods**
+   ([R3](#decisions-for-release-010)), once the finite-volume core of Phase 5 exists.
+
+- **Rules:**
+  - A method and its selection arrive in the same change, and the new method meets the
+    [acceptance criteria](#acceptance-criteria-for-a-capability) on its own.
+  - A model opts in through an optional field. A model that names nothing keeps the
+    method of 0.1.0, so existing documents keep their meaning and digests.
+  - It is deterministic: it depends only on the model and on fixed rules derived from the
+    recorded benchmarks, never on timings taken during a run, because library crates use no
+    clock. The same document selects the same method on every platform.
+  - The report names the selected method, element order, model dimension or time steps.
+- **Prerequisites:** the accuracy-cost records of
+  [priority 2](#2-verification-and-benchmarking) as the baseline, and the same records for
+  each new method; a local error
+  estimate for item 1; for a target accuracy given as a model input, an a posteriori error
+  estimate whose reliability is measured against the analytical references.
+- **Exit criteria:**
+  - On the benchmark set, every selection meets the target accuracy, measured against the
+    analytical reference.
+  - It needs no more execution time and memory than the best single method by more than a
+    stated margin, measured and recorded in [benchmarks.md](benchmarks.md).
+  - Adaptive time stepping reaches the accuracy of the fixed-step run of the same tolerance
+    with fewer steps, on the transient references.
+
+### General-purpose coupling
 
 Today each coupled case is one hand-written physics kind: `cooling_channel` couples flow
 and heat two ways by partitioned Gauss-Seidel with conservative 1D interval mapping, and
 `thermoelastic_solid` passes temperatures one way to mechanics on a shared mesh. A new
 combination of physics therefore needs a new kind, which does not scale to the breadth of
-priority 5. In order:
+the phases above. In order:
 
-1. **One-way Joule heating** in `caekit::physics`, from the Phase 1 electrostatics and the
-   existing conduction.
+1. **One-way Joule heating** in `caekit::physics`, from the DC conduction of Phase 1 and
+   the existing conduction.
 2. **Relaxation** (Aitken or quasi-Newton) and **2D and 3D surface mapping** that
    generalize the `cooling_channel` coupling scheme.
 3. **A coupling layer** that composes verified single-physics solvers through declared
@@ -364,9 +703,9 @@ priority 5. In order:
    stay additive kinds under version 1.
 4. **Piezoelectric and vibro-acoustic coupling.**
 
-- **Prerequisites:** Phase 1 electrostatics, for item 1; the Phase 4 Newton driver, for
-  item 2; the schema version 2 decision, for item 3; Phase 1 electrostatics and Phase 2
-  acoustics, for item 4.
+- **Prerequisites:** Phase 1 DC conduction, for item 1; the Newton driver of priority 1,
+  for item 2; the schema version 2 decision, for item 3; the electrostatics of priority 3
+  and the Phase 2 acoustics, for item 4.
 - **Exit criteria:**
   - A Joule-heated wire with a parabolic temperature profile.
   - A coupled solve matches the monolithic solve of the same equations.
@@ -375,7 +714,7 @@ priority 5. In order:
   - A static piezoelectric bar; a coupled 1D structure-acoustic column.
   - The existing coupled kinds keep their reports and digests.
 
-## 7. Scalability and performance
+### Scalability and performance
 
 - **Deliverables:**
   - Sum reductions in a fixed block order, so that a parallel backend can reproduce the
@@ -392,7 +731,17 @@ priority 5. In order:
   - Accelerated backends reproduce the reference report under the agreed rule.
   - The project document has a stable digest.
 
-## 8. Optional graphical interfaces
+### More examples
+
+1. **One worked example per capability** that becomes Implemented after 0.1.0.
+2. **Examples that users ask for**: the uses and integrations that feedback on the
+   published packages shows to be missing.
+3. **A browser example** with a test that runs it, once the documentation tests can run
+   `html` blocks.
+
+- **Exit criteria:** as in [priority 5](#5-documentation-and-executable-examples).
+
+### Optional graphical interfaces
 
 Not a current priority. A graphical interface could make CAEKit usable without writing a
 document by hand. When it is considered:
@@ -402,18 +751,21 @@ document by hand. When it is considered:
   and never becomes a dependency of the library crates.
 - It writes model documents and reads reports, so a run from the interface gives the same
   report as the same document from any other surface.
-- **Prerequisites:** the schema and capability discovery of priority 2, VTU export or an
-  equivalent result view, and the published packages of priority 3.
+- **Prerequisites:** the schema and capability discovery of priority 4, VTU export or an
+  equivalent result view, and the published packages of priority 6.
 
 ## Decisions taken
 
 | Decision | Choice | Reason |
 | --- | --- | --- |
 | Priority | Accuracy, then speed, then breadth ([Priorities](#priorities)) | The value of CAEKit is a result that can be trusted and reproduced. |
-| Product priorities | The eight [priorities](#priorities), in that order | Users can rely on, install and integrate what exists before it grows; breadth and scale follow evidence. |
+| Product priorities | The seven [priorities](#priorities), in that order. They replace the earlier eight priorities, which placed the release before any new physics | The numerical core is verified before the capabilities that use it, and the capabilities before the interfaces and documentation that present them; breadth and scale beyond the release follow evidence. |
+| First release | Release 0.1.0 is [priority 6](#6-release-010): it follows priorities 1 to 5 and needs the [ten capabilities](#3-the-ten-release-capabilities) of priority 3 to be Implemented. This replaces the earlier decision to release at the end of the packaging priority, after the basic usage examples | The first release covers the basic problems of structures, heat transfer, flow and electrostatics, so that its first users can apply it to real work and give feedback before breadth grows further. |
+| Method selection | The required accuracy at minimum execution time and memory: one method per capability in 0.1.0, with no selection field; advanced methods arrive after 0.1.0 together with their automatic selection and, where it applies, a manual choice, and benchmarks at equivalent accuracy decide between them ([principle](#required-accuracy-at-minimum-cost)) | Accuracy comes first; among methods that reach it, the cheapest one serves users best, and only measurements can show which one that is. |
 | Positioning | A general-purpose, embeddable library defined by the engineering problems it solves ([VISION.md](VISION.md)) | Commercial suites are a [technical reference](#technical-reference-comparison-with-a-commercial-suite) for breadth; they do not define CAEKit's identity or order. |
-| Direct solver | In-house, simplicial first, supernodal only when benchmarks require it ([priority 1](#1-mature-and-verify-existing-capabilities)) | It keeps the reference path deterministic and free of dependencies. The reference models are small, and the simplicial factorization is the part of a direct solver that is simplest to verify. `faer` (MIT) stays a candidate for the supernodal stage if an in-house one cannot meet a measured need, with default features off, no runtime SIMD or FMA dispatch and bitwise-identical results on CI hosts. |
+| Direct solver | In-house, simplicial first, supernodal only when benchmarks require it, which is not a release requirement ([priority 1](#1-numerical-core-maturation)) | It keeps the reference path deterministic and free of dependencies. The reference models are small, and the simplicial factorization is the part of a direct solver that is simplest to verify. `faer` (MIT) stays a candidate for the supernodal stage if an in-house one cannot meet a measured need, with default features off, no runtime SIMD or FMA dispatch and bitwise-identical results on CI hosts. |
 | Conformance acceptance | LAPACK's THRESH = 30 for the residual, componentwise, reconstruction and forward-error ratios; the conjugate gradient is gated by its normwise backward error against `rtol` and by the agreement of its reported and recomputed residuals; the componentwise backward error gates direct solvers and is only reported for iterative ones ([conformance.md, decisions 1 to 3](conformance.md#5-decisions)) | The ratios and the threshold are the ones LAPACK's own test suite uses, so a pass means the same as there. Iterative solvers stop on a normwise residual, so only that can be required of them. |
+| Stage verification records | Decided on 2 December 2026, settling the open decision on the convergence of non-iterative stages. Every numerical stage keeps the common `Convergence` record: its stage and method, whether it converged and why it stopped, its threshold, and the residual recomputed from the solved system, with its unit. Whether a stage converged is decided on these common fields. Each method adds its own verification metrics in optional fields whose names, units and meanings are fixed in [model.md](model.md) and the TypeScript declarations, never as a free-form list: a direct solve its pivot breakdown, RCOND estimate and componentwise backward error; an eigen solve the residual ‖Kx − λMx‖ of every pair and the departure from M-orthonormality; a Newton solve the nonlinear residual of every iteration; a time-stepping run one record per step ([R6](#decisions-for-release-010)). A metric that does not apply is not serialized, so existing reports do not change. The componentwise backward error also gates direct solvers, as the conformance acceptance requires | A user or a tool reads the same fields in every report to see whether a result can be trusted, without knowing the method; a new solver adds its metrics without a new report structure. |
 | Near-singular systems | A direct solve with RCOND < ε is refused with no field, instead of returning x with a warning as LAPACK DGESVX does ([decision 4](conformance.md#5-decisions)) | It follows the rule that a run returns no field from a stage that did not converge. |
 | Determinism oracle | SHA-256 golden hashes, bitwise equal natively and under WASI, for problems generated with +, −, ×, ÷ and sqrt only; problems that use transcendentals get a stated tolerance ([decision 5](conformance.md#5-decisions)) | Rust and WebAssembly guarantee bitwise results for these operations and not for `sin`, `exp`, `powf` or `hypot`; `hypot` was measured to differ between the native and the WASI build. |
 | Symbolic pattern | The structural pattern of the element graph, kept even where entries assemble to exactly 0.0, as `SparseAssembly` already stores it ([decision 6](conformance.md#5-decisions)) | The ordering and the fill then do not depend on values or cancellation, so they can be checked exactly. |
@@ -425,30 +777,47 @@ Methods are taken from published sources and cited in [provenance.md](provenance
 they are implemented. No code is ported from CSparse or from SuiteSparse LDL, which are LGPL-2.1+
 licensed. AMD, CAMD and COLAMD are BSD-3-licensed.
 
+### Decisions for release 0.1.0
+
+The maintainer took these decisions on 2 December 2026 for the
+[ten release capabilities](#3-the-ten-release-capabilities), and revised R1 and R6 the same
+day so that 0.1.0 has one method per capability and no method selection. The future work
+they name is planned in [priority 7](#benchmark-driven-method-selection) and does not block
+the release.
+
+| ID | Decision | Choice | Planned after 0.1.0 |
+| --- | --- | --- | --- |
+| R1 | Element order of the three-dimensional structural capabilities | Linear tetrahedra only in 0.1.0, with no element-order field. Their accuracy, execution time and peak memory are recorded as a baseline ([priority 2](#2-verification-and-benchmarking)) | Quadratic tetrahedra, benchmarked against linear ones at equivalent accuracy, together with automatic selection of the element order from the characteristics, size and target accuracy of a problem |
+| R2 | The balance of an eigen stage | Per mode, the signed balance of kinetic against strain energy, `ω² φᵀMφ/2 − φᵀKφ/2`; the sum of the effective masses is reported against the total mass as a ratio, not as a balance | None |
+| R3 | Method and home of two-dimensional laminar flow | Taylor-Hood finite elements in `caekit-fluids` on `caekit-fem`, with prescribed velocities as a uniform value or as nodal values. The document and the crates stay open to a finite-volume method: the absence of a method field means Taylor-Hood | Selection between finite-element and finite-volume methods by problem characteristics and benchmark results, once the finite-volume core of Phase 5 exists |
+| R4 | The laminar limit of pressure drop analysis | The limit stays stated on the physics page, and the Reynolds number is reported. An optional Reynolds limit, absent by default, stops the run beyond it. No turbulent correlations | None |
+| R5 | The scope of conjugate heat transfer | Today's `cooling_channel` for 0.1.0; resolved conjugate solves stay in Phase 5 | Selection between 1D, 2D and 3D models by the required accuracy and the computational cost |
+| R6 | Results and stage records of a transient run | Backward Euler with a fixed step; fields at requested times, inline, at most a stated number of them; one `Convergence` per time step | A higher-order scheme and adaptive time stepping that keeps a stated accuracy with fewer steps |
+
 ## Open decisions
 
 | Decision | Options | Blocks |
 | --- | --- | --- |
-| Convergence of non-iterative stages | A `Convergence` with a threshold, the recomputed residual and a pivot-breakdown stop reason; or a new additive stage record. Covers direct, eigen, explicit, FDTD and ray tracing. | Direct solver (priority 1), Phase 1, Phase 6, FDTD |
+| Verification record of methods that solve no system | The [stage verification records](#decisions-taken) ask for a residual recomputed from the solved system, which explicit time integration, FDTD and ray tracing do not have. A stated substitute per method within the common record, such as an energy or conservation error; or an amendment of AGENTS.md for such methods | Explicit dynamics and DEM (Phase 6), FDTD, ray tracing |
 | Deterministic math | A pure-Rust `libm` for transcendentals in library crates; or the platform libm with a stated tolerance | Phase 4 onwards (hyperelasticity, kinetics, turbulence) |
 | Agreement for chaotic runs | Statistics-based comparison; or exclude chaotic methods | LES, DEM, explicit dynamics with contact |
 | Random numbers | A seeded generator whose seed is a model input covered by `model_sha256`; quasi-random sequences; or keep the ban | UQ sampling, Monte Carlo radiation, DPM, DEM packing, non-sequential optics |
-| Threads, MPI, GPU | A separate native-only execution crate with bitwise or stated-tolerance agreement; an exception to the pure-Rust dependency rule for that crate, or no MPI or GPU | Priority 7 |
+| Threads, MPI, GPU | A separate native-only execution crate with bitwise or stated-tolerance agreement; an exception to the pure-Rust dependency rule for that crate, or no MPI or GPU | [Scalability](#scalability-and-performance) (priority 7) |
 | Reference rule for flows without a closed form | MMS or exact Navier-Stokes solutions as the reference, with published benchmarks as secondary checks. This requires an amendment to AGENTS.md. | RANS, natural convection, Phase 5 MMS |
 | Complex results | Real and imaginary parts, or magnitude and phase; a complex sparse solve, or a real 2×2 block form | Harmonic response, acoustics, eddy current, rotordynamics, full-wave EM |
 | Top-level documents | Study and project documents with their own schema versions that reference models by digest | Phase 3, the project graph of priority 7 |
-| Large fields and series | Inline JSON only; or a binary side file written by the surfaces and referenced by digest | Phase 2 series, large models |
-| Schema version 2 | Keep one kind per case; or a generic case structure with a migration path | Breadth beyond additive kinds, the coupling layer of priority 6 |
+| Large fields and series | Inline JSON only; or a binary side file written by the surfaces and referenced by digest | Long transient histories beyond the requested times of [R6](#decisions-for-release-010); Phase 2 series, large models |
+| Schema version 2 | Keep one kind per case; or a generic case structure with a migration path | Breadth beyond additive kinds, the [coupling layer](#general-purpose-coupling) of priority 7 |
 | Automatic meshing | An in-repository pure-Rust mesher with exact predicates; or external meshers only | Meshing, remeshing |
-| Machine-readable schema and capability listing | Generate the JSON Schema from the Rust types with a derive crate (a new dependency, recorded in provenance.md); or write it by hand and test it against the types and the reference models. Version the capability listing as its own document, or as part of the result schema. | Priority 2, items 1 and 2 |
+| Machine-readable schema and capability listing | Generate the JSON Schema from the Rust types with a derive crate (a new dependency, recorded in provenance.md); or write it by hand and test it against the types and the reference models. Version the capability listing as its own document, or as part of the result schema. | [Priority 4](#4-api-usability-and-integration), items 1 and 2 |
 
 ## Out of scope
 
 - **Never:**
   - A CAD kernel, geometry repair, or a GUI pre- and post-processor in this repository.
-    VTU export (priority 2) serves external viewers such as ParaView. A GUI could be a
+    VTU export (priority 4) serves external viewers such as ParaView. A GUI could be a
     separate project built on the published packages
-    ([priority 8](#8-optional-graphical-interfaces)).
+    ([priority 7](#optional-graphical-interfaces)).
   - A licence manager or feature gating, a cloud job service, or an SPDM (simulation process
     and data management) server. Reports stay content-addressed so that external tools can
     index them.
@@ -503,25 +872,25 @@ How to read the columns:
 - **Fits:** possible under the current rules once the prerequisites exist.
 - **Needs decision:** blocked by the named [open decision](#open-decisions).
 - **Never:** see [Out of scope](#out-of-scope).
-- **Horizon:** **Today** is implemented. **Priority 1** to **Priority 8** are the
-  [priorities](#priorities), and **Phase 1** to **Phase 6** are the phases of
-  [priority 5](#5-expand-engineering-capabilities-incrementally). **Later** means the item
-  fits but nothing schedules it yet.
+- **Horizon:** **Today** is implemented. **Priority 1** to **Priority 7** are the
+  [priorities](#priorities); **Priority 3** is a capability required for release 0.1.0.
+  **Phase 1** to **Phase 6** are the [phases](#capability-expansion-in-phases) of
+  priority 7. **Later** means the item fits but nothing schedules it yet.
 
 | Ansys area | Ansys logic | CAEKit today | Fit | Horizon |
 | --- | --- | --- | --- | --- |
 | MAPDL input deck, Workbench project | One file defines mesh, materials, loads and settings | Versioned JSON model, `deny_unknown_fields` | Fits | Today |
 | Model and mesh checks | Checks before the solve | `check`: validation errors with a JSON path, parser errors that name the unknown key or type ([errors](model.md#errors)), mesh metrics | Fits | Today |
 | Mechanical linear static | `K u = f`, reactions, stress | Linear (4-node) tetrahedra, axial bar, signed balances | Fits | Today |
-| Element library (SOLID186/187, BEAM188, SHELL181) | Quadratic solids, hexahedra, beams, shells | Linear tetrahedra and line elements | Fits | Phase 1, Phase 2 |
+| Element library (SOLID186/187, BEAM188, SHELL181) | Quadratic solids, hexahedra, beams, shells | Linear tetrahedra and line elements | Fits | Priority 1 (quadratic triangles), Phase 1 (hexahedra), Priority 7 (quadratic tetrahedra with selection), Phase 2 (beams, shells) |
 | Composites (ACP) | Layered shells, failure criteria | None | Fits | Phase 4 |
-| Sparse direct, PCG, Lanczos | Direct, iterative and eigen solvers | Jacobi-preconditioned CG (SPD only) | Fits (in-house direct solver, [decided](#decisions-taken)) | Priority 1 (direct), Phase 1 (eigen) |
-| Modal, buckling, harmonic, response spectrum | Eigenproblems, frequency response, mode combination | None | Needs decision: complex results (harmonic) | Phase 2 |
+| Sparse direct, PCG, Lanczos | Direct, iterative and eigen solvers | Jacobi-preconditioned CG (SPD only) | Fits (in-house direct solver, [decided](#decisions-taken)) | Priority 1 (direct, eigen), Phase 1 (Krylov with ILU) |
+| Modal, buckling, harmonic, response spectrum | Eigenproblems, frequency response, mode combination | None | Fits (modal); needs decision: complex results (harmonic) | Priority 3 (structural modal), Phase 2 |
 | Rotordynamics | Gyroscopic eigenproblem, Campbell diagram | None | Needs decision: complex results | Later |
 | Submodeling | Cut-boundary displacements taken from a coarse model | None | Fits | Phase 2 |
 | Substructuring (CMS), Twin Builder ROMs | Reduced matrices, system-level models | None | Fits | Later |
-| Transient structural and thermal | Implicit time integration | None (steady and static only) | Fits | Phase 2 |
-| Nonlinear statics (NLGEOM, plasticity, hyperelasticity) | Newton with load steps | None | Needs decision: deterministic math | Phase 4 |
+| Transient structural and thermal | Implicit time integration | None (steady and static only) | Fits | Priority 3 (transient conduction), Phase 2 (structural) |
+| Nonlinear statics (NLGEOM, plasticity, hyperelasticity) | Newton with load steps | None | Needs decision: deterministic math | Priority 1 (Newton driver), Phase 4 |
 | Bonded contact, MPC | Ties between nonmatching meshes | Ideal contact on conforming meshes | Fits | Phase 2 |
 | Nonlinear contact, friction | Contact search, active set or penalty | None | Fits | Phase 6 |
 | Fatigue, fracture | Rainflow and Miner; J-integral, SIF | None | Fits | Phase 4, Phase 6 |
@@ -531,34 +900,34 @@ How to read the columns:
 | Thermal networks | Lumped nodes and conductors | Thermal circuit used only as a test reference | Fits | Phase 2 |
 | Surface-to-surface radiation | View factors, radiosity, `T^4` | None | Fits | Phase 4 |
 | DO and Monte Carlo radiation | Discrete ordinates, ray sampling | None | Needs decision: random numbers (Monte Carlo) | Later |
-| Fluent, CFX (laminar, RANS) | Unstructured FV, pressure-velocity coupling | 1D fully developed channel | Needs decision: flow reference rule | Phase 5 |
-| Icepak (electronics cooling) | 3D conjugate heat transfer | 1D wall-coolant coupling (`cooling_channel`) | Fits | Phase 5 |
+| Fluent, CFX (laminar, RANS) | Unstructured FV, pressure-velocity coupling | 1D fully developed channel | Fits (2D laminar, exact references); needs decision: flow reference rule (RANS, flows without a closed form) | Priority 3 (2D laminar, pipe), Phase 5 |
+| Icepak (electronics cooling) | 3D conjugate heat transfer | 1D wall-coolant coupling (`cooling_channel`) | Fits | Today (1D), Phase 5 (3D), Priority 7 (selection between 1D, 2D and 3D) |
 | LES, scale-resolving flow | Chaotic transient | None | Needs decision: chaotic-run agreement | Later |
 | Compressible, VOF, species transport | Riemann fluxes, interface capturing, reactions | None | Fits | Phase 6 |
 | DPM | Lagrangian particles with stochastic dispersion | None | Needs decision: random numbers | Later |
 | Polyflow | Mixed FE for non-Newtonian flow | None | Fits | Phase 5 |
 | Chemkin | Stiff 0D and 1D kinetics | None | Needs decision: deterministic math | Phase 6 (0D), Later (1D) |
 | Rocky (DEM) | Explicit particle contact | None | Needs decision: chaotic-run agreement, random numbers (packing) | Phase 6 |
-| Maxwell electrostatics, DC conduction | Scalar potential Poisson problem | None (the conduction operator is analogous) | Fits | Phase 1 |
+| Maxwell electrostatics, DC conduction | Scalar potential Poisson problem | None (the conduction operator is analogous) | Fits | Priority 3 (electrostatics), Phase 1 (DC conduction) |
 | Maxwell magnetostatics, eddy current | `A` formulation, edge elements, complex values | None | Needs decision: complex results | Phase 4 (2D), Phase 5 (3D) |
 | HFSS (FEM full-wave, eigenmode) | Nedelec elements, complex fields | None | Needs decision: complex results | Phase 6 |
-| Lumerical (FDTD, mode solvers) | Explicit time-domain EM | None | Needs decision: convergence of non-iterative stages | Later |
-| Zemax OpticStudio (sequential) | Deterministic ray trace | None | Needs decision: convergence of non-iterative stages | Phase 6 |
+| Lumerical (FDTD, mode solvers) | Explicit time-domain EM | None | Needs decision: verification record of methods that solve no system | Later |
+| Zemax OpticStudio (sequential) | Deterministic ray trace | None | Needs decision: verification record of methods that solve no system | Phase 6 |
 | Speos (non-sequential) | Monte Carlo ray tracing | None | Needs decision: random numbers | Later |
 | Mechanical acoustics | Helmholtz equation, acoustic modes | None | Needs decision: complex results | Phase 2 |
 | Workbench thermal to structural | One-way load transfer | `thermoelastic_solid`, same mesh | Fits | Today |
-| System Coupling | Partitioned two-way coupling with mapping | Two-way partitioned Gauss-Seidel with conservative 1D interval mapping (`cooling_channel`) | Fits | Today (1D), Priority 6 (relaxation, surface mapping) |
+| System Coupling | Partitioned two-way coupling with mapping | Two-way partitioned Gauss-Seidel with conservative 1D interval mapping (`cooling_channel`) | Fits | Today (1D), Priority 7 (relaxation, surface mapping) |
 | Parameters, design points | One table row is one project update | None | Needs decision: top-level documents | Phase 3 |
 | DesignXplorer, optiSLang | DOE, surrogates, optimization, UQ | None | Needs decision: random numbers (sampling) | Phase 3 |
 | Topology optimization | Adjoint sensitivities | None | Fits | Later |
 | Ansys Meshing, Fluent Meshing | Automatic tetrahedral, hexahedral and polyhedral meshing | Meshes supplied in JSON | Needs decision: automatic meshing | Later |
 | SpaceClaim, Discovery (CAD) | B-rep modelling and repair | `GeometryRevision` identity only | Never | — |
-| CFD-Post, EnSight, PyDPF | Post-processing of result files | JSON report only | Fits | Priority 2 (VTU export) |
+| CFD-Post, EnSight, PyDPF | Post-processing of result files | JSON report only | Fits | Priority 4 (VTU export) |
 | PyAnsys | Python drives a solver process | `caekit-py` and `caekit-wasm` run the solver in process | Fits | Today |
 | HPC (SMP, DMP, GPU) | Threads, MPI, GPU kernels | One thread, binary64 | Needs decision: threads, MPI, GPU | Priority 7 |
 | Granta materials | Curated property library | Constant properties with `MaterialSource` | Fits (cited data only) | Phase 4 (cited tables) |
 | Verification Manual | Benchmark cases per release | Analytical reference per kind; native against WASI comparison | Fits | Today |
-| Workbench GUI | Interactive pre- and post-processing | None; documents, packages and the command-line tool | Fits as a separate project, never in this repository | Priority 8 |
+| Workbench GUI | Interactive pre- and post-processing | None; documents, packages and the command-line tool | Fits as a separate project, never in this repository | Priority 7 |
 
 Not planned, and open to a roadmap proposal: SIwave (PCB SI/PI), Sherlock (electronics
 reliability), Forte (engine combustion), Motor-CAD (electric machines), AQWA
@@ -584,7 +953,7 @@ The rows of the map whose horizon is Today are similar as well.
 | Unconverged runs | Workflows can display intermediate results | Traces only. Fields and balances are withheld. |
 | Input problems | A mix of warnings and errors | Every input problem is an error: a JSON path for a value that fails validation, the parser's description for a structural error, the version for an unsupported schema version ([errors](model.md#errors)). |
 | Stochastic methods | Monte Carlo and random sampling | No random numbers today ([open decision](#open-decisions)). |
-| Geometry | CAD and meshing in the product | Meshes are supplied in JSON today. Priority 2 adds mesh import. There is no geometry kernel. |
+| Geometry | CAD and meshing in the product | Meshes are supplied in JSON today. Priority 4 adds mesh import. There is no geometry kernel. |
 | Evolution | Defaults may change between releases | Additive kinds and optional fields under schema version 1. The meaning and digest of existing documents never change. |
 | Material data | Curated libraries | Synthetic or cited values only, recorded in [provenance.md](provenance.md). |
 | Delivery | A desktop suite with a licence server | A library embedded in the caller's process, under MIT or Apache-2.0, with optional interfaces built on it. |

@@ -21,7 +21,8 @@ unsupported conditions before you rely on a result.
 | Planned | On the [roadmap](ROADMAP.md) and not available. |
 
 **Release status.** Version 0.1.0 is not published yet, so every available capability is
-used from a checkout until the first release. [README](../README.md#install)
+used from a checkout until the first release. [README](../README.md#install) The release
+waits for the [ten capabilities below](#release-010).
 
 ## Find a capability by problem
 
@@ -34,6 +35,25 @@ used from a checkout until the first release. [README](../README.md#install)
 | [What temperatures and heat flows develop in a solid part?](#temperature-and-heat-flow-in-a-solid) | Heat transfer | `heat_conduction` | Implemented |
 | [How does heat flow through an assembly of several materials?](#heat-flow-through-several-materials) | Heat transfer | `multimaterial_heat_conduction` | Implemented |
 | [What stresses arise when a heated part is restrained?](#thermal-stress-in-a-restrained-part) | Thermomechanics, one-way coupled | `thermoelastic_solid` | Implemented |
+
+## Release 0.1.0
+
+The [roadmap](ROADMAP.md#3-the-ten-release-capabilities) requires ten capabilities for
+release 0.1.0 and gives the minimum scope of each and the work that remains. Their status
+today:
+
+| Release capability | Available today as | Status today |
+| --- | --- | --- |
+| Linear elastic deformation | [`elastic_solid`](#deformation-and-stress-of-an-elastic-solid) | Experimental |
+| Stress and strain analysis | The stress outputs of [`elastic_solid`](#deformation-and-stress-of-an-elastic-solid) and [`thermoelastic_solid`](#thermal-stress-in-a-restrained-part); no strain output | Experimental, through `elastic_solid`; strain and principal-stress outputs Planned |
+| Steady-state heat transfer | [`heat_conduction`](#temperature-and-heat-flow-in-a-solid), [`multimaterial_heat_conduction`](#heat-flow-through-several-materials) | Implemented |
+| Transient heat transfer | None | Planned |
+| Thermal expansion | [`thermoelastic_solid`](#thermal-stress-in-a-restrained-part) | Implemented |
+| Modal analysis | None | Planned |
+| Pressure drop analysis | [`laminar_channel`](#laminar-flow-between-parallel-plates), parallel plates only | Implemented for parallel plates; circular pipe Planned |
+| Laminar flow | None; `laminar_channel` is one-dimensional and fully developed | Planned |
+| Electrostatic analysis | None | Planned |
+| Conjugate heat transfer | [`cooling_channel`](#coolant-heated-through-a-conductive-wall) | Implemented |
 
 ## What every capability provides
 
@@ -123,7 +143,7 @@ Limits shared by every capability today:
 | Supported conditions | `displacement` per component (`null` leaves a component free), `traction` vector in Pa, `pressure` with an ambient reference; supports must remove all six rigid-body modes |
 | Unsupported conditions | Several materials, anisotropy, contact, large deformation, plasticity and other nonlinear materials, dynamics, natural frequencies, buckling, beams and shells, point loads and elastic supports |
 | Verification evidence | Exact patch test (0.1 mm extension, −2 MN reaction, 100 J), reversed load through pressure, force and moment integrals of a body load, rejected inputs. [Physics page](physics/elastic-solid.md), `crates/caekit/tests/elastic_solid.rs` |
-| Known verification gap | Every reference of `elastic_solid` is affine, which linear tetrahedra reproduce exactly. Its discretization error for a curved displacement field, such as bending, is not measured yet, and linear tetrahedra are known to be too stiff in bending and near incompressibility. The conformance suite measures nodal order 2 for a quartic displacement with the same element (G4 in [conformance.md](conformance.md#2a-generated-families-no-data-no-licence-all-reference-answers-derived)), but with its own assembly on a structured cube and at the vertices only, so it measures neither `elastic_solid` itself nor its stresses. `thermoelastic_solid`, which assembles the same element, measures the displacement error of a quadratic field driven by a temperature gradient ([its page](physics/thermoelastic-solid.md#analytical-checks)), but not under the mechanical loads of `elastic_solid` and not for stresses. [Roadmap](ROADMAP.md#1-mature-and-verify-existing-capabilities) |
+| Known verification gap | Every reference of `elastic_solid` is affine, which linear tetrahedra reproduce exactly. Its discretization error for a curved displacement field, such as bending, is not measured yet, and linear tetrahedra are known to be too stiff in bending and near incompressibility. The conformance suite measures nodal order 2 for a quartic displacement with the same element (G4 in [conformance.md](conformance.md#2a-generated-families-no-data-no-licence-all-reference-answers-derived)), but with its own assembly on a structured cube and at the vertices only, so it measures neither `elastic_solid` itself nor its stresses. `thermoelastic_solid`, which assembles the same element, measures the displacement error of a quadratic field driven by a temperature gradient ([its page](physics/thermoelastic-solid.md#analytical-checks)), but not under the mechanical loads of `elastic_solid` and not for stresses. [Roadmap](ROADMAP.md#2-verification-and-benchmarking) |
 | Example | `examples/elastic_solid.json` |
 
 ### Temperature and heat flow in a solid
@@ -178,21 +198,29 @@ changes when its roadmap item changes.
 
 | Engineering problem | Planned capability | Roadmap |
 | --- | --- | --- |
-| Find out from a program what CAEKit accepts | A machine-readable model schema and a capability listing | [Priority 2](ROADMAP.md#2-usability-public-apis-and-integration) |
-| Use meshes from a mesher and view results in a post-processor | Gmsh MSH 4.1 import and VTU export | [Priority 2](ROADMAP.md#2-usability-public-apis-and-integration) |
-| Bending-dominated parts, plane and axisymmetric cases | Quadratic tetrahedra, hexahedra, triangles | [Phase 1](ROADMAP.md#phase-1-elements-solvers-and-electrostatics) |
-| Electric potential and current in conductors | Electrostatics and DC conduction | [Phase 1](ROADMAP.md#phase-1-elements-solvers-and-electrostatics) |
-| Heating by electric current | One-way Joule heating | [Priority 6](ROADMAP.md#6-composable-multiphysics-and-general-purpose-coupling) |
-| Natural frequencies, buckling loads, vibration response, transient heating | Modal, buckling, harmonic and transient analysis | [Phase 2](ROADMAP.md#phase-2-linear-dynamics-and-frequency-domain) |
+| Strains and principal stresses in a loaded part | Strain and principal-stress outputs | [Priority 3, release 0.1.0](ROADMAP.md#stress-and-strain-analysis) |
+| Heat-up and cool-down of a part | Transient heat conduction | [Priority 3, release 0.1.0](ROADMAP.md#transient-heat-transfer) |
+| Natural frequencies and vibration modes of a part | Structural modal analysis | [Priority 3, release 0.1.0](ROADMAP.md#modal-analysis) |
+| Pressure loss in a circular pipe | Fully developed laminar pipe flow | [Priority 3, release 0.1.0](ROADMAP.md#pressure-drop-analysis) |
+| Viscous flow in a two-dimensional geometry | Steady 2D incompressible laminar flow | [Priority 3, release 0.1.0](ROADMAP.md#laminar-flow) |
+| Electric potential, field and capacitance between electrodes | Electrostatics | [Priority 3, release 0.1.0](ROADMAP.md#electrostatic-analysis) |
+| Find out from a program what CAEKit accepts | A machine-readable model schema and a capability listing | [Priority 4](ROADMAP.md#4-api-usability-and-integration) |
+| Use meshes from a mesher and view results in a post-processor | Gmsh MSH 4.1 import and VTU export | [Priority 4](ROADMAP.md#4-api-usability-and-integration) |
+| Bending-dominated parts | Quadratic tetrahedra with automatic element-order selection | [Priority 7](ROADMAP.md#benchmark-driven-method-selection) |
+| Plane and axisymmetric cases, hexahedral meshes | Hexahedra, triangles for plane and axisymmetric solids | [Phase 1](ROADMAP.md#phase-1-elements-solvers-and-dc-conduction) |
+| Current in conductors | DC conduction | [Phase 1](ROADMAP.md#phase-1-elements-solvers-and-dc-conduction) |
+| Heating by electric current | One-way Joule heating | [Priority 7](ROADMAP.md#general-purpose-coupling) |
+| Buckling loads, vibration response, transient structural loads | Buckling, harmonic, response spectrum and transient structural analysis | [Phase 2](ROADMAP.md#phase-2-linear-dynamics-and-frequency-domain) |
 | Parameter sweeps and design optimisation | Study documents, design of experiments, optimisation | [Phase 3](ROADMAP.md#phase-3-design-exploration) |
 | Plasticity, large deflection, radiation | A nonlinear framework | [Phase 4](ROADMAP.md#phase-4-nonlinear-framework) |
-| Three-dimensional flow and conjugate heat transfer | A finite-volume flow core | [Phase 5](ROADMAP.md#phase-5-flow-and-vector-fields) |
-| Large models | Parallel execution | [Priority 7](ROADMAP.md#7-scalability-and-performance) |
+| Three-dimensional flow and resolved conjugate heat transfer | A finite-volume flow core | [Phase 5](ROADMAP.md#phase-5-flow-and-vector-fields) |
+| Large models | Parallel execution | [Priority 7](ROADMAP.md#scalability-and-performance) |
+| The cheapest method that reaches a required accuracy | Adaptive time stepping and higher-order time schemes; automatic selection of element order, model dimension and flow method | [Priority 7](ROADMAP.md#benchmark-driven-method-selection) |
 
 ## Discovering capabilities from a program
 
 There is no machine-readable capability listing yet; it is planned under
-[priority 2](ROADMAP.md#2-usability-public-apis-and-integration). Until then:
+[priority 4](ROADMAP.md#4-api-usability-and-integration). Until then:
 
 - The `Physics` enum in `crates/caekit/src/model.rs` is the list of physics kinds, and
   the [outputs table](model.md#outputs) gives the outputs that each kind accepts.

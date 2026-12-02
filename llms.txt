@@ -31,7 +31,7 @@ Use CAEKit only for the problems listed under Physics kinds. A physics kind, fie
 ## Project
 
 - [Vision](https://raw.githubusercontent.com/caekit/caekit/master/docs/VISION.md): mission, users, philosophy, scope and non-goals
-- [Roadmap](https://raw.githubusercontent.com/caekit/caekit/master/docs/ROADMAP.md): priorities, acceptance criteria for new capabilities, open decisions
+- [Roadmap](https://raw.githubusercontent.com/caekit/caekit/master/docs/ROADMAP.md): priorities, the ten capabilities required for release 0.1.0, acceptance criteria for new capabilities, open decisions
 - [Architecture](https://raw.githubusercontent.com/caekit/caekit/master/docs/ARCHITECTURE.md): crates, layering and where a change belongs
 - [Contributor rules](https://raw.githubusercontent.com/caekit/caekit/master/AGENTS.md): rules for human and automated contributors
 
