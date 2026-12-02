@@ -213,12 +213,18 @@ are in `tests/ldlt.rs`.
 | 2×2 indefinite, diagonal indefinite, −I, saddle | Negative pivot at rows 1, 1, 0 and 1 [T] | Refusal |
 | G7 path Neumann k = 4, 8, consistent and inconsistent b | Pivot exactly 0 at row k − 1: the entries are integers [T] | Refusal |
 | G7 Kuhn Neumann k = 4 | Every pivot positive, the last a rounding residue; RCOND estimate 2.1e-17 (minimum degree) and 7.0e-18 (natural) < 2⁻⁵³ [T; values T, read] | Refusal |
-| Scaled Hilbert n = 14, 16, 18 | Refused by a nonpositive pivot or an RCOND estimate below 2⁻⁵³ (9.0e-19 at n = 14) [T; value T, read]. At n = 12 the estimate is 1.111e-16, just above 2⁻⁵³ ≈ 1.110e-16, and the answer is verified | Refusal |
+| Scaled Hilbert n = 10, 12, 14 on both sides of the condition threshold | n = 10: estimate above 100 · 2⁻⁵³, verified. n = 12, the boundary case: estimate in [2⁻⁵³, 1.01 · 2⁻⁵³), 1.111e-16 against 1.110e-16, verified. n = 14: every pivot positive, estimate below 2⁻⁵³ (9.0e-19), refused [T; values T, read] | Verified answer; refusal |
+| Scaled Hilbert n = 14, 16, 18 | Refused by a nonpositive pivot or an RCOND estimate below 2⁻⁵³ [T] | Refusal |
+| The threshold itself | `rcond = 2⁻⁵³` is accepted, the next smaller double and NaN are refused; `D [[1, c], [c, 1]] D` with `D = diag(2^s, 2^−s)`, s = 0 and 20, is accepted at c = 1 − 2⁻⁴⁸ (RCOND ≈ 2⁻⁴⁹, estimated within 1e-12 of the exact (1 − c)/(1 + c)) and refused by the estimate at c = 1 − 2⁻⁵³ (RCOND ≈ 2⁻⁵⁴) whatever the scaling [T, unit tests of `caekit-numerics`] | Verified answer; refusal |
+| Agreement with the conjugate gradient, the 27 must-solve problems with a known ‖A⁻¹‖∞ | `‖x_ldlt − x_cg‖∞ ≤ ‖A⁻¹‖∞ (‖r_ldlt‖∞ + ‖r_cg‖∞)` with each residual widened by its rounding bound, an exact consequence of `A (x_cg − x_ldlt) = r_ldlt − r_cg`; it holds on all 27 [T] | Agree |
 | Nonsymmetric 2×2 [[2, 1], [−1, 2]] | The factorization reads the lower triangle, so it factors [[2, −1], [−1, 2]]; ω = 0.45 against the whole matrix refuses the answer [T; value T, read] | Refusal |
 | C8 in natural order: empty row and column (4 cases), zeroed columns First, Last and FromMiddle on G2 1D k = 8 and 3D k = 3, singular [[1, 1], [1, 1]] | Breakdown at the predicted pivot, checked by the harness [T] | Refusal at the right pivot |
 | C11 | Golden run digests of G1 k = 8, G2 2D k = 16, G4 k = 4 and Hilbert n = 10 in the minimum degree order, bitwise equal natively and under wasm32-wasip1 [T] | Equal |
 
-- **RCOND of the equilibrated matrix.** Decision 4 refuses a solve with RCOND < ε. The
+- **RCOND of the equilibrated matrix, acceptance on the original system.** Decision 4
+  refuses a solve with RCOND < ε. Only the condition estimate uses the equilibrated matrix;
+  the refinement, the backward error and the residual threshold use the original A and b,
+  and the tests assert that the reported ω equals the harness's own, recomputed from them. The
   estimate (Hager 1984, Higham 1988) is taken for `S A S` with `S = diag(1/√aᵢᵢ)`, as LAPACK
   DPOSVX reports it after equilibration. Measured reason: the badly scaled 2×2 has the unscaled
   RCOND 1023/(2⁴⁰ + 1)² ≈ 8.5e-22, which would refuse it, but its equilibrated estimate is

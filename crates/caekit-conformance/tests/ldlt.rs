@@ -5,7 +5,8 @@
 //! meets it (C8), and the runs are bitwise reproducible (C11).
 
 use caekit_conformance::criteria::{
-    DiagonalBlock, LdltFactors, THRESH, reconstruction_ratio, refinement_rule,
+    DiagonalBlock, LdltFactors, THRESH, componentwise_backward_error, reconstruction_ratio,
+    refinement_rule,
 };
 use caekit_conformance::generate::cube::{CubeFamily, dirichlet_laplacian};
 use caekit_conformance::generate::elasticity::{DirichletCube, Lame};
@@ -17,8 +18,9 @@ use caekit_conformance::generate::singular::{
     zero_columns,
 };
 use caekit_conformance::generate::traps::{ScaledHilbert, TwoByTwo};
-use caekit_conformance::harness::{Ldlt, Problem, Verdict, assess};
+use caekit_conformance::harness::{JacobiPcg, Ldlt, Problem, Verdict, assess};
 use caekit_conformance::matrix::SparseMatrix;
+use caekit_conformance::matrix::vector_norm_inf;
 use caekit_numerics::{LdltFactorization, Permutation, StopReason, approximate_minimum_degree};
 
 const ORDERINGS: [Ldlt; 2] = [Ldlt::ApproximateMinimumDegree, Ldlt::Natural];
@@ -92,7 +94,7 @@ fn must_solve() -> Vec<Problem> {
     }
     // The scaled Hilbert matrices up to n = 12, whose equilibrated reciprocal condition number
     // stays above the unit roundoff; n = 12 is the last, measured at 1.11e-16 against
-    // 2⁻⁵³ ≈ 1.11e-16 ([`hilbert_refusal_starts_after_twelve`]).
+    // 2⁻⁵³ ≈ 1.11e-16 ([`hilbert_matrices_straddle_the_condition_threshold`]).
     for n in [4, 6, 8, 10, 12] {
         let hilbert = ScaledHilbert::new(n).expect("n ≤ 20");
         problems.push(
@@ -133,6 +135,13 @@ fn assert_verified(problem: &Problem, c4_work_limit: usize) {
         let omega = record
             .componentwise_backward_error
             .expect("an answered solve reports ω");
+        // The acceptance is judged on the original system, not the equilibrated one: the
+        // reported ω is the harness's own, recomputed from the original A, x and b.
+        assert_eq!(
+            omega,
+            componentwise_backward_error(&problem.matrix, &assessment.run.x, &problem.rhs),
+            "{name}: ω of the original system"
+        );
         assert_eq!(
             record.residual_l2_history.len(),
             record.iterations + 1,
@@ -297,6 +306,49 @@ fn singular_problems_are_refused() {
     }
 }
 
+/// The scaled Hilbert matrices on both sides of the condition threshold 2⁻⁵³ ≈ 1.110e-16, with
+/// the measured estimates of the equilibrated matrix: n = 10 well above it, n = 12 at it
+/// (1.111e-16, 0.1 % above, accepted), and n = 14 below it (refused by the estimate, not by a
+/// pivot).
+#[test]
+fn hilbert_matrices_straddle_the_condition_threshold() {
+    let estimate = |n: usize, solver: Ldlt| {
+        let hilbert = ScaledHilbert::new(n).expect("n ≤ 20");
+        let problem = hilbert
+            .problem(&vec![1; n])
+            .expect("an exact right-hand side");
+        let assessment = assess(&solver, &problem);
+        let record = assessment.run.convergence;
+        (
+            assessment.verdict,
+            record.reciprocal_condition_estimate,
+            record.pivot_breakdown_row,
+        )
+    };
+    let threshold = caekit_numerics::UNIT_ROUNDOFF;
+    for solver in ORDERINGS {
+        let (verdict, rcond, _) = estimate(10, solver);
+        assert_eq!(verdict, Verdict::VerifiedAnswer, "n=10 {solver:?}");
+        assert!(
+            rcond.is_some_and(|r| r > 100.0 * threshold),
+            "n=10: {rcond:?}"
+        );
+
+        let (verdict, rcond, _) = estimate(12, solver);
+        assert_eq!(verdict, Verdict::VerifiedAnswer, "n=12 {solver:?}");
+        let rcond = rcond.expect("the factorization completes");
+        assert!(
+            rcond >= threshold && rcond < 1.01 * threshold,
+            "n=12 {solver:?}: {rcond:e} is the boundary case"
+        );
+
+        let (verdict, rcond, pivot) = estimate(14, solver);
+        assert_eq!(verdict, Verdict::HonestRefusal, "n=14 {solver:?}");
+        assert_eq!(pivot, None, "n=14: every pivot is positive");
+        assert!(rcond.is_some_and(|r| r < threshold), "n=14: {rcond:?}");
+    }
+}
+
 #[test]
 fn hilbert_refusal_starts_after_twelve() {
     for n in [14, 16, 18] {
@@ -430,4 +482,53 @@ fn run_digests_match_the_golden_values() {
         assert_eq!(first.digest, second.digest, "{name}: two runs differ");
         assert_eq!(first.digest, digest, "{name}");
     }
+}
+
+/// Solver-level agreement of the direct and the iterative solve, ahead of the roadmap's
+/// comparison on the reference models. `A (x_cg − x_ldlt) = r_ldlt − r_cg` exactly, so
+/// `‖x_cg − x_ldlt‖∞ ≤ ‖A⁻¹‖∞ (‖r_ldlt‖∞ + ‖r_cg‖∞)` with exact residuals; each computed
+/// residual entry is within `SparseMatrix::residual_rounding_bounds` of the exact one, and the
+/// bound itself is formed with a relative margin of 4ε for its own rounding.
+#[test]
+fn the_direct_and_the_iterative_answers_agree() {
+    let mut compared = 0;
+    for problem in must_solve() {
+        let Some(inverse_norm) = problem.exact.as_ref().and_then(|e| e.inverse_norm_inf) else {
+            continue;
+        };
+        let direct = assess(&Ldlt::ApproximateMinimumDegree, &problem);
+        let iterative = assess(&JacobiPcg::default(), &problem);
+        assert_eq!(direct.verdict, Verdict::VerifiedAnswer, "{}", problem.name);
+        if iterative.verdict != Verdict::VerifiedAnswer {
+            continue;
+        }
+        let a = &problem.matrix;
+        let exact_residual_bound = |x: &[f64]| {
+            let residual = a.residual(x, &problem.rhs);
+            let rounding = a.residual_rounding_bounds(x, &problem.rhs);
+            residual
+                .iter()
+                .zip(&rounding)
+                .fold(0.0_f64, |bound, (r, e)| bound.max(r.abs() + e))
+        };
+        let bound = inverse_norm
+            * (exact_residual_bound(&direct.run.x) + exact_residual_bound(&iterative.run.x))
+            * (1.0 + 4.0 * f64::EPSILON);
+        let difference: Vec<f64> = direct
+            .run
+            .x
+            .iter()
+            .zip(&iterative.run.x)
+            .map(|(d, i)| d - i)
+            .collect();
+        let difference = vector_norm_inf(&difference);
+        assert!(
+            difference <= bound,
+            "{}: ‖x_ldlt − x_cg‖∞ = {difference:e} > {bound:e}",
+            problem.name
+        );
+        compared += 1;
+    }
+    // 27 must-solve problems have a known ‖A⁻¹‖∞, and the conjugate gradient verifies all.
+    assert_eq!(compared, 27, "problems compared");
 }

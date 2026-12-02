@@ -491,6 +491,12 @@ impl LdltFactorization {
     }
 }
 
+/// Whether an estimated reciprocal condition number allows an answer: at least
+/// [`UNIT_ROUNDOFF`], the boundary included. NaN does not (decision 4 of docs/conformance.md).
+fn condition_is_acceptable(rcond: f64) -> bool {
+    rcond >= UNIT_ROUNDOFF
+}
+
 /// Marks a direct stage refused, with the reason.
 fn breakdown(mut record: Convergence, diagnostic: String) -> Convergence {
     record.stop_reason = StopReason::NumericalBreakdown;
@@ -594,8 +600,7 @@ impl SparseAssembly {
                 / (matrix.scaled_norm_one(&scale)
                     * factor.inverse_norm_one_estimate(&root_diagonal));
             record.reciprocal_condition_estimate = Some(rcond).filter(|rcond| rcond.is_finite());
-            // A NaN estimate refuses as well.
-            if rcond.is_nan() || rcond < UNIT_ROUNDOFF {
+            if !condition_is_acceptable(rcond) {
                 let diagnostic = format!(
                     "the estimated reciprocal condition number {rcond:e} is below the unit \
                      roundoff {UNIT_ROUNDOFF:e}; the matrix is singular to working precision"
@@ -715,6 +720,76 @@ mod tests {
                 }
             ))
         );
+    }
+
+    #[test]
+    fn the_condition_threshold_includes_its_boundary() {
+        assert!(condition_is_acceptable(UNIT_ROUNDOFF));
+        assert!(condition_is_acceptable(1.0));
+        assert!(!condition_is_acceptable(UNIT_ROUNDOFF.next_down()));
+        assert!(!condition_is_acceptable(0.0));
+        assert!(!condition_is_acceptable(f64::NAN));
+    }
+
+    /// `2^e`, exact for a normal result; `powi` has unspecified precision.
+    fn pow2(e: i32) -> f64 {
+        f64::from_bits(((1023 + e) as u64) << 52)
+    }
+
+    /// `D [[1, c], [c, 1]] D` with `D = diag(2^s, 2^−s)`: the scaling is exact, and the
+    /// equilibrated matrix is `[[1, c], [c, 1]]`, whose 1-norm condition number is
+    /// `‖A‖₁ ‖A⁻¹‖₁ = (1 + c)/(1 − c)`. The estimator reaches `‖A⁻¹‖₁ = 1/(1 − c)` exactly
+    /// through Higham's alternating vector `(1, −2)`: `A⁻¹ (1, −2) = (1 + 2c, −c − 2)/(1 − c²)`,
+    /// of 1-norm `3/(1 − c)`, times `2/(3·2)`.
+    fn correlated(c: f64, s: i32) -> SparseAssembly {
+        let d = [pow2(s), pow2(-s)];
+        let mut assembly = SparseAssembly::new(2);
+        for (row, column, value) in [(0, 0, 1.0), (0, 1, c), (1, 0, c), (1, 1, 1.0)] {
+            assembly.add(row, column, d[row] * value * d[column]);
+        }
+        assembly
+    }
+
+    #[test]
+    fn the_condition_estimate_is_taken_after_equilibration() {
+        for s in [0, 20] {
+            // c = 1 − 2⁻⁴⁸: RCOND = 2⁻⁴⁸/(2 − 2⁻⁴⁸) ≈ 2⁻⁴⁹, 16 times above 2⁻⁵³: accepted. The
+            // right-hand side A (1, 1) is exact for s = 0 and both scalings are exact.
+            let c = 1.0 - pow2(-48);
+            let b = [
+                pow2(s) * (pow2(s) + c * pow2(-s)),
+                pow2(-s) * (c * pow2(s) + pow2(-s)),
+            ];
+            let (_, record) = correlated(c, s).solve_direct(&b, "test", "1");
+            let rcond = record
+                .reciprocal_condition_estimate
+                .expect("the factorization completes");
+            let exact = (1.0 - c) / (1.0 + c);
+            assert!(
+                (rcond - exact).abs() <= 1e-12 * exact,
+                "s={s}: {rcond} {exact}"
+            );
+            assert_eq!(
+                record.stop_reason,
+                StopReason::Converged,
+                "s={s}: {record:?}"
+            );
+
+            // c = 1 − 2⁻⁵³: RCOND ≈ 2⁻⁵⁴, half the threshold: refused, although every pivot is
+            // positive (d₁ = 1 − fl(c²) = 2⁻⁵²).
+            let c = 1.0 - UNIT_ROUNDOFF;
+            let (x, record) = correlated(c, s).solve_direct(&b, "test", "1");
+            assert_eq!(record.stop_reason, StopReason::NumericalBreakdown, "s={s}");
+            assert_eq!(record.pivot_breakdown_row, None, "s={s}");
+            let rcond = record
+                .reciprocal_condition_estimate
+                .expect("the factorization completes");
+            assert!(
+                rcond < UNIT_ROUNDOFF && rcond > UNIT_ROUNDOFF / 4.0,
+                "s={s}: {rcond}"
+            );
+            assert!(x.iter().all(|&value| value == 0.0));
+        }
     }
 
     #[test]
