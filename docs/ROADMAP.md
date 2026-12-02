@@ -28,12 +28,19 @@ subject to the prerequisites that each item names.
 | --- | --- | --- |
 | 1 | [Mature and verify existing capabilities](#1-mature-and-verify-existing-capabilities) | Close the verification gaps of what exists, measure its speed, and build the core numerics that later work depends on |
 | 2 | [Usability, public APIs and integration](#2-usability-public-apis-and-integration) | Make CAEKit easy to discover, call and connect: schemas, capability discovery, mesh import and result export, a reviewed API |
-| 3 | [Reliable, installable packages](#3-reliable-installable-packages) | Publish to crates.io, PyPI, npm and GitHub Releases from one approved tag |
-| 4 | [Practical engineering and integration examples](#4-practical-engineering-and-integration-examples) | Executed examples of direct use and of embedding |
+| 3 | [Reliable, installable packages](#3-reliable-installable-packages) | Prepare a basic usage example for every implemented capability, then publish to crates.io, PyPI, npm and GitHub Releases from one approved tag |
+| — | [Release 0.1.0](#3-reliable-installable-packages), the end of priority 3 | The first usable version: the verified capabilities of priorities 1 to 3, installable, each with a worked example |
+| 4 | [Expand the practical engineering and integration examples](#4-expand-the-practical-engineering-and-integration-examples) | More executed examples of direct use and of embedding, as capabilities arrive and users ask for them |
 | 5 | [Expand engineering capabilities incrementally](#5-expand-engineering-capabilities-incrementally) | New physics and elements, in phases ordered by their prerequisites |
 | 6 | [Composable multiphysics and general-purpose coupling](#6-composable-multiphysics-and-general-purpose-coupling) | Couple physics from verified parts instead of one hand-written kind per combination |
 | 7 | [Scalability and performance](#7-scalability-and-performance) | Parallel backends and large models, checked against the serial reference path |
 | 8 | [Optional graphical interfaces](#8-optional-graphical-interfaces) | Considered later, as a consumer of the packages |
+
+**Release 0.1.0.** The first release closes priority 3 and comes before the new physics of
+priority 5. CAEKit is then an installable library that people can use while new
+capabilities are developed, and feedback from real users can shape the later priorities.
+The basic usage examples are prepared before the release, so that every capability that
+0.1.0 ships shows how it is used; priority 4 extends them after the release.
 
 **Relation to the decision on accuracy and speed.** The earlier decision that accuracy
 comes first, speed second and breadth third still holds within these priorities:
@@ -153,27 +160,43 @@ order:
 
 ## 3. Reliable, installable packages
 
-1. **Release 0.1.0** following [RELEASING.md](RELEASING.md): the crates on crates.io, the
-   Python wheels on PyPI, the npm package and the command-line binaries on GitHub
-   Releases, from one tag approved by a maintainer.
-2. **Trusted publishing** on every registry after the first release, as RELEASING.md
-   describes.
+Priority 3 ends with release 0.1.0, the first usable version. In order:
 
-- **Prerequisites:** the one-time setup in RELEASING.md, done by a maintainer.
+1. **Basic usage examples**, moved before the release from
+   [priority 4](#4-expand-the-practical-engineering-and-integration-examples): one worked
+   example per implemented capability, starting with those that have none
+   ([CAPABILITIES.md](CAPABILITIES.md) lists them), in the form of
+   [examples.md](examples.md). The examples of direct use and of embedding on each surface
+   already exist.
+2. **Release 0.1.0** following [RELEASING.md](RELEASING.md): the crates on crates.io, the
+   Python wheels on PyPI, the npm package and the command-line binaries on GitHub
+   Releases, from one tag approved by a maintainer. Right after it, every registry moves
+   to trusted publishing, as RELEASING.md describes; crates.io and npm accept a trusted
+   publisher only for a package that already exists.
+
+- **Prerequisites:** for the release, the exit criteria of priorities 1 and 2 and the
+  basic usage examples of item 1; the one-time setup in RELEASING.md, done by a
+  maintainer.
 - **Exit criteria:**
+  - Every implemented capability has a worked example that runs in CI from the page that
+    shows it and states the independent check of its result.
   - The release workflow's tests pass on the published artifacts: the Python tests on the
     installed wheels and the smoke test of the packed npm package.
   - The pre-release note leaves the README, and the install commands of the README work
     on a clean machine.
 
-## 4. Practical engineering and integration examples
+## 4. Expand the practical engineering and integration examples
+
+The basic usage examples arrive before release 0.1.0, in
+[priority 3](#3-reliable-installable-packages). After the release:
 
 1. **Worked examples** of direct use and of embedding, one per surface:
    [examples.md](examples.md). The Rust, Python and JavaScript examples check their result
    against a closed-form value; the shell example shows exit-code handling. Done in this
-   form; extend it as capabilities arrive.
-2. **One worked example per implemented capability**, starting with those that have none
-   ([CAPABILITIES.md](CAPABILITIES.md) lists them).
+   form; extend it as capabilities arrive, so that every capability that becomes
+   Implemented after 0.1.0 has its worked example.
+2. **Examples that users ask for**: the uses and integrations that feedback on the
+   published packages shows to be missing.
 3. **A browser example** with a test that runs it, once the documentation tests can run
    `html` blocks.
 
@@ -411,6 +434,7 @@ document by hand. When it is considered:
 | --- | --- | --- |
 | Priority | Accuracy, then speed, then breadth ([Priorities](#priorities)) | The value of CAEKit is a result that can be trusted and reproduced. |
 | Product priorities | The eight [priorities](#priorities), in that order | Users can rely on, install and integrate what exists before it grows; breadth and scale follow evidence. |
+| First release | Release 0.1.0 at the end of [priority 3](#3-reliable-installable-packages), after the basic usage examples and before the new physics of priority 5 | CAEKit is then a usable library while new capabilities are developed, and feedback from real users starts early. |
 | Positioning | A general-purpose, embeddable library defined by the engineering problems it solves ([VISION.md](VISION.md)) | Commercial suites are a [technical reference](#technical-reference-comparison-with-a-commercial-suite) for breadth; they do not define CAEKit's identity or order. |
 | Direct solver | In-house, simplicial first, supernodal only when benchmarks require it ([priority 1](#1-mature-and-verify-existing-capabilities)) | It keeps the reference path deterministic and free of dependencies. The reference models are small, and the simplicial factorization is the part of a direct solver that is simplest to verify. `faer` (MIT) stays a candidate for the supernodal stage if an in-house one cannot meet a measured need, with default features off, no runtime SIMD or FMA dispatch and bitwise-identical results on CI hosts. |
 | Conformance acceptance | LAPACK's THRESH = 30 for the residual, componentwise, reconstruction and forward-error ratios; the conjugate gradient is gated by its normwise backward error against `rtol` and by the agreement of its reported and recomputed residuals; the componentwise backward error gates direct solvers and is only reported for iterative ones ([conformance.md, decisions 1 to 3](conformance.md#5-decisions)) | The ratios and the threshold are the ones LAPACK's own test suite uses, so a pass means the same as there. Iterative solvers stop on a normwise residual, so only that can be required of them. |

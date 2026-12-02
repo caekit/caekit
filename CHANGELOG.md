@@ -63,5 +63,8 @@ version 1 of the model document keeps its meaning across all of them.
   to optional graphical interfaces, with acceptance criteria for every new capability. The
   comparison with a commercial suite moved to a technical reference section. No decision,
   prerequisite or open decision was dropped.
+- `docs/ROADMAP.md` places release 0.1.0 at the end of priority 3 as the first usable
+  version, and moves the basic usage examples, one worked example per implemented
+  capability, before it. Priority 4 now extends the examples after the release.
 
 [Unreleased]: https://github.com/caekit/caekit/commits/master
