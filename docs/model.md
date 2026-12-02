@@ -148,9 +148,9 @@ TypeScript declaration `Convergence` of the WebAssembly package give the same.
 | `stop_reason` | `converged`, `iteration_limit` or `numerical_breakdown`. Physical fields are returned only when every stage converged |
 | `iterations` | Iterations carried out; for a direct solve, the refinement steps after the initial solve |
 | `residual_unit` | Unit of the residual norms and the threshold |
-| `residual_threshold` | Residual 2-norm at or below which the stage counts as converged; `null` when the stage stopped before forming it |
+| `residual_threshold` | Residual 2-norm that the residual must not exceed for the stage to converge; for an iterative stage it is the whole test. A direct solve also needs every pivot positive, `reciprocal_condition_estimate` ≥ 2⁻⁵³, `componentwise_backward_error` below its limit and the normwise ratios below 30. `null` when the stage stopped before forming it |
 | `residual_l2_history` | Residual 2-norm before the first iteration and after each iteration; for a direct solve, after the initial solve and after each refinement step |
-| `final_true_residual_l2` | `‖b − A x‖₂` recomputed from the returned vector; `null` when it was not evaluated |
+| `final_true_residual_l2` | `‖b − A x‖₂` recomputed from the final iterate; for a refused direct solve that is the vector that was withheld. `null` when it was not evaluated |
 | `diagnostic` | Optional: why a stage stopped, when the solver has a reason to give |
 | `pivot_breakdown_row` | Optional, direct solve: the zero-based row of the solved system whose pivot was zero, negative or not finite, in the numbering of the system |
 | `reciprocal_condition_estimate` | Optional, direct solve: the estimated reciprocal condition number in the 1-norm of the equilibrated matrix `S A S`, `S = diag(1/√aᵢᵢ)`; below 2⁻⁵³ the solve is refused |

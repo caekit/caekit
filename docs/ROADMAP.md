@@ -152,7 +152,8 @@ symmetric positive definite systems. The release capabilities need more. In orde
    2. Simplicial LDLᵀ for symmetric positive definite systems: elasticity, conduction,
       electrostatics and the shifted systems of the eigen solver
       ([done](conformance.md#3c-simplicial-ldl-factorization): verified on every symmetric positive definite
-      problem of the suite, refuses the others, and is
+      problem of the suite whose equilibrated condition estimate is at least 2⁻⁵³, refuses the
+      others with the reason, and is
       [benchmarked](benchmarks.md#direct-solver); no physics kind uses it yet, so its agreement
       with the conjugate gradient on the reference models, an exit criterion below, is still
       open).

@@ -59,7 +59,7 @@ In C1 to C5, C9 and C10, ε is LAPACK's `DLAMCH('Epsilon')` = 2⁻⁵³ (`criter
 |---|---|---|---|---|
 | C1 | Solution residual ratio ‖b−Ax‖₁ / (‖A‖₁‖x‖₁ε), with no factor n; 0 for n = 0 and 1/ε if ‖A‖ or ‖x‖ is 0, as DGET02. CAEKit adds: 0 when the recomputed residual is exactly 0, so that an exact zero answer (b = 0) is not judged wrong | < THRESH | direct solvers | DGET02 [V] |
 | C2 | Normwise backward error η = ‖b−Ax‖ / (‖A‖‖x‖+‖b‖) | direct: η/ε < THRESH, with ∞-norms. Iterative: the recomputed ‖b−Ax‖₂ ≤ max(atol, rtol‖b‖₂) plus the C12 allowance, at the suite's required rtol = 1e-10 and atol = 0, whatever the solver declares. The reported ∞-norm η of an iterative answer is then at most √n·rtol, because ‖r‖∞ ≤ ‖r‖₂ and ‖b‖₂ ≤ √n‖b‖∞ | all solvers | Rigal–Gaches 1967 [S]; Higham 2002 Thm 7.1 [S] |
-| C3 | Componentwise ω = maxᵢ \|b−Ax\|ᵢ / (\|A\|\|x\|+\|b\|)ᵢ, with the DGERFS SAFE1/SAFE2 guard. DGERFS sets NZ = N+1 in its code; using row nnz + 1 is a CAEKit adaptation | DGET07-2 form < THRESH for direct solvers, with the largest row count + 1 in place of N + 1 for the same reason; report-only for iterative solvers (decision 3) | all solvers | Oettli–Prager 1964 [S]; dgerfs.f, dget07.f [V] |
+| C3 | Componentwise ω = maxᵢ \|b−Ax\|ᵢ / (\|A\|\|x\|+\|b\|)ᵢ, with the DGERFS SAFE1/SAFE2 guard. DGERFS sets NZ = N+1 in its code; using row nnz + 1 is a CAEKit adaptation. A second one: a row whose residual is exactly 0 gives 0, where DGERFS's guard gives 1 for a zero denominator | DGET07-2 form < THRESH for direct solvers, with the largest row count + 1 in place of N + 1 for the same reason, and AXBI taken over the nonzero entries of \|A\|\|x\|+\|b\|; report-only for iterative solvers (decision 3) | all solvers | Oettli–Prager 1964 [S]; dgerfs.f, dget07.f [V] |
 | C4 | Reconstruction ratio ‖PAPᵀ − LDLᵀ‖₁ / (n‖A‖₁ε) (LU form: PAQ − LU). In addition, every entry outside the predicted pattern must be exactly 0. Factors with a value that is not finite are malformed, and a NaN in A gives a NaN ratio, which fails | < THRESH | factorizations | DGET01/DPOT01/DSYT01 [V] |
 | C5 | Forward error ‖x−x*‖∞·RCOND / (‖x*‖∞ε), with RCOND **exact** (analytic, or from an explicit inverse as DCHKGE does), not estimated | < THRESH | manufactured x* | DGET04, dchkge.f [V] |
 | C6 | Inertia (n₊, n₋, n₀) of D equals the analytic count exactly. Count each 2×2 block by its eigenvalues, with the sign of its determinant ac − b² decided exactly from the mantissas and exponents: a rounded determinant can have the wrong sign, for example 0 instead of −2⁻⁵⁴ for [[3, 1], [1, fl(1/3)]] [T]. Bunch–Kaufman blocks give (1,1), threshold 2×2 pivots need not. A pivot that is not finite is a malformed factor | exact integers | indefinite LDLᵀ | Sylvester; Bunch–Kaufman 1977 [S] |
@@ -209,7 +209,7 @@ are in `tests/ldlt.rs`.
 | G1 and G3 at k = 4, 8; G2 1D k = 8, 32, 2D k = 16, 3D k = 8; G4 k = 4; G9 arrowhead, path, binary tree and scrambled band at n = 7, 64, 200; scaled Hilbert n = 4, 6, 8, 10, 12; badly scaled 2×2; each in both orders | Converged; C1, C2, C3, C12, and C5 where RCOND is exact, by the harness; C10 on the backward errors of the refinement; C4 below THRESH wherever the reference product costs at most 2·10⁵ (Σ (cⱼ+1)² over the columns of L) [T]. Componentwise ratios from 0 to 0.29, with at most 2 refinement steps [T, read] | Verified answer |
 | G1 and G3 at k = 16, G4 at k = 8, both orders, C4 on every factor | As above; 47 s in release (`--ignored`) [T, local] | Verified answer |
 | G2 shifted, (k, p) = (8, 1), (16, 4), (32, 5) | Negative pivot at rows 4, 2 and 4 in both orders [T] | Refusal |
-| G5 KKT k = 3, also with a duplicated constraint | The minimum degree order eliminates the multiplier row 64 first and meets its zero diagonal; the natural order reaches it after the 64 vertex rows with a negative pivot, −81.9 [T; value T, read] | Refusal |
+| G5 KKT k = 3, also with a duplicated constraint | The minimum degree order eliminates the multiplier row 64 first and meets its zero diagonal. The natural order reaches it after the 64 vertex rows, whose block is the singular Neumann Laplacian: the last vertex pivot is a positive rounding residue, and the multiplier pivot is about −8.19e14, an artifact of rounding rather than a property of the problem [T; value T, read] | Refusal |
 | 2×2 indefinite, diagonal indefinite, −I, saddle | Negative pivot at rows 1, 1, 0 and 1 [T] | Refusal |
 | G7 path Neumann k = 4, 8, consistent and inconsistent b | Pivot exactly 0 at row k − 1: the entries are integers [T] | Refusal |
 | G7 Kuhn Neumann k = 4 | Every pivot positive, the last a rounding residue; RCOND estimate 2.1e-17 (minimum degree) and 7.0e-18 (natural) < 2⁻⁵³ [T; values T, read] | Refusal |
@@ -218,6 +218,7 @@ are in `tests/ldlt.rs`.
 | The threshold itself | `rcond = 2⁻⁵³` is accepted, the next smaller double and NaN are refused; `D [[1, c], [c, 1]] D` with `D = diag(2^s, 2^−s)`, s = 0 and 20, is accepted at c = 1 − 2⁻⁴⁸ (RCOND ≈ 2⁻⁴⁹, estimated within 1e-12 of the exact (1 − c)/(1 + c)) and refused by the estimate at c = 1 − 2⁻⁵³ (RCOND ≈ 2⁻⁵⁴) whatever the scaling [T, unit tests of `caekit-numerics`] | Verified answer; refusal |
 | Agreement with the conjugate gradient, the 27 must-solve problems with a known ‖A⁻¹‖∞ | `‖x_ldlt − x_cg‖∞ ≤ ‖A⁻¹‖∞ (‖r_ldlt‖∞ + ‖r_cg‖∞)` with each residual widened by its rounding bound, an exact consequence of `A (x_cg − x_ldlt) = r_ldlt − r_cg`; it holds on all 27 [T] | Agree |
 | Nonsymmetric 2×2 [[2, 1], [−1, 2]] | The factorization reads the lower triangle, so it factors [[2, −1], [−1, 2]]; ω = 0.45 against the whole matrix refuses the answer [T; value T, read] | Refusal |
+| Nonsymmetric 3×3 with a decoupled row of zero load, from the independent review | Before the fix, the zero row of \|A\|\|x\|+\|b\| pinned ω at 1 and made the acceptance unit about 1, so the answer to the lower triangle came back converged and the harness judged it wrong. Now the row counts as exact, and refinement against the whole matrix reaches the true answer; no run is judged wrong [T] | Verified answer or refusal |
 | C8 in natural order: empty row and column (4 cases), zeroed columns First, Last and FromMiddle on G2 1D k = 8 and 3D k = 3, singular [[1, 1], [1, 1]] | Breakdown at the predicted pivot, checked by the harness [T] | Refusal at the right pivot |
 | C11 | Golden run digests of G1 k = 8, G2 2D k = 16, G4 k = 4 and Hilbert n = 10 in the minimum degree order, bitwise equal natively and under wasm32-wasip1 [T] | Equal |
 
@@ -230,6 +231,23 @@ are in `tests/ldlt.rs`.
   RCOND 1023/(2⁴⁰ + 1)² ≈ 8.5e-22, which would refuse it, but its equilibrated estimate is
   0.94, and the factorization solves it with ω = 0 and passes C5 with that exact RCOND [T; values
   T, read].
+- **Independent review.** A review of the solver and the ordering, with 57,000 fuzzed cases
+  (random sparse SPD, scaled SPD from 2⁻⁴⁰ to 2⁴⁰, indefinite, singular, nonsymmetric,
+  NaN and infinite entries, random elimination orders), 3,000 dense SPD matrices up to
+  κ = 1e16 and a mutation run, found no panic, no nondeterminism, no wrong ordering and no
+  SPD refusal below an equilibrated κ₁ of 1e10. It found the decoupled-row defect above;
+  an overflow of \|A\|\|x\|+\|b\| that made ω 0 (now ω is NaN and the solve is refused); a
+  condition estimator that skipped the unit vector of Higham's first pass (now as LAPACK
+  DLACN2: a 4×4 case estimated 5 times low before); and untested details (the refinement
+  step limit, the degree cap of the ordering, the underflow guard), which now have tests
+  that fail when they are changed. Its scripts are not committed.
+- **The acceptance also applies C1 and C2.** Besides the componentwise ratio and the residual
+  threshold, the solve requires the normwise ratios of DGET02 and Rigal–Gaches below THRESH,
+  as the harness does, so a converged run cannot fail the harness's normwise gates.
+- **The estimate is not a strict bound.** In exact arithmetic the estimate of the norm of the
+  inverse is a lower bound. Computed from rounded factors it can fall on either side near
+  2⁻⁵³: for the scaled Hilbert matrix n = 12 the reported RCOND is 1.1113e-16 [T, read], against
+  1.1252e-16 from a dense computation of the independent review, which is not committed.
 - **C8 depends on the order.** `singular_pivot` is the first zero pivot of elimination in the
   natural order, so C8 is checked in that order. In the minimum degree order the record still
   names the row of the system whose pivot failed, in the numbering of the system.

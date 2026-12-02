@@ -43,8 +43,10 @@ version 1 of the model document keeps its meaning across all of them.
   They use integer arithmetic only and are bitwise identical natively and under WASI.
 - `caekit-numerics`: `SparseAssembly::solve_direct` and `LdltFactorization`, a simplicial
   LDLᵀ direct solve of symmetric positive definite systems with refinement by the rule of
-  LAPACK DGERFS, a condition estimate of the equilibrated matrix, and acceptance by the
-  componentwise backward error. A pivot that is not positive, an estimated reciprocal
+  LAPACK DGERFS, a condition estimate of the equilibrated matrix (Higham's algorithm, as
+  LAPACK DLACN2), and acceptance by the componentwise backward error and the normwise ratios
+  of LAPACK, all on the original system. A row solved exactly counts 0 in the componentwise
+  backward error, here and in the conformance suite's C3. A pivot that is not positive, an estimated reciprocal
   condition number below 2⁻⁵³ or an inaccurate answer refuses the solve with no field. No
   physics kind uses it yet. `caekit-bench --direct` measures every stage on generated
   matrices.

@@ -1,7 +1,8 @@
 //! The simplicial LDLᵀ direct solve of `caekit-numerics` against the conformance criteria: every
-//! symmetric positive definite problem of the suite is a verified answer (C1 to C5 by the
-//! harness, C4 on the factors, C10 on the refinement), every other problem is refused with the
-//! reason the record states, a singular pivot is reported where elimination without pivoting
+//! symmetric positive definite problem of the suite whose equilibrated condition estimate is at
+//! least 2⁻⁵³ is a verified answer (C1 to C5 by the harness, C4 on the factors, C10 on the
+//! refinement), every other problem, including the scaled Hilbert matrices from n = 14, is
+//! refused with the reason the record states, no answer is ever judged wrong, a singular pivot is reported where elimination without pivoting
 //! meets it (C8), and the runs are bitwise reproducible (C11).
 
 use caekit_conformance::criteria::{
@@ -191,7 +192,7 @@ fn symmetric_positive_definite_problems_are_verified_answers() {
 /// The local tier: G1 and G3 at k = 16 and G4 at k = 8, with C4 on every factor. Run with
 /// `cargo test --release --locked -p caekit-conformance --test ldlt -- --ignored`.
 #[test]
-#[ignore = "local tier: about two minutes in release"]
+#[ignore = "local tier: about 45 s in release"]
 fn local_tier() {
     let mut problems = Vec::new();
     for family in [CubeFamily::Kuhn, CubeFamily::FiveAlternating] {
@@ -263,9 +264,11 @@ fn indefinite_problems_are_refused_at_their_first_negative_pivot() {
             assert_refused(&problem, solver, Refusal::Pivot(row));
         }
     }
-    // KKT: the multiplier rows have a zero diagonal. Minimum degree eliminates the first
-    // multiplier, row 64 = (k − 1)³ + 37 of 3³ + ... first, at pivot 0 with the value 0; the
-    // natural order reaches it after the 64 vertex rows with a negative Schur complement.
+    // KKT: the unknowns are the (k + 1)³ = 64 vertex values, then the multipliers, whose
+    // diagonal is zero. Minimum degree eliminates the first multiplier, row 64, first, at pivot
+    // 0 with the value 0. The natural order reaches it after the 64 vertex rows; their block is
+    // the singular Neumann Laplacian, so the last vertex pivot is a positive rounding residue
+    // and the multiplier pivot a large negative number, about −8e14, an artifact of rounding.
     for kkt in [lagrange_dirichlet(3), lagrange_dirichlet_duplicated(3)] {
         let problem = kkt.expect("size within range").problem;
         for solver in ORDERINGS {
@@ -383,6 +386,42 @@ fn a_nonsymmetric_matrix_is_refused_by_its_backward_error() {
             solver,
             Refusal::BackwardError,
         );
+    }
+    // From the independent review: a decoupled row with zero load once made the acceptance
+    // vacuous, and the answer to the lower triangle came back as converged. With the row
+    // counted as exact, refinement against the whole matrix reaches the true answer, which the
+    // harness verifies; no run may be judged wrong.
+    for (upper, exact) in [(1.0, [0.25, 0.5, 0.0]), (10.0, [-9.0, 1.0, 0.0])] {
+        let diagonal = if upper == 1.0 { 2.0 } else { 1.0 };
+        let matrix = SparseMatrix::from_triplets(
+            3,
+            [
+                (0, 0, diagonal),
+                (0, 1, upper),
+                (1, 1, diagonal),
+                (2, 2, 1.0),
+            ],
+        )
+        .expect("in range");
+        let problem = Problem {
+            singular_pivot: None,
+            name: format!("nonsymmetric with a decoupled zero row, upper {upper}"),
+            rhs: matrix.multiply(&exact),
+            matrix,
+            exact: None,
+        };
+        for solver in ORDERINGS {
+            let assessment = assess(&solver, &problem);
+            assert_ne!(
+                assessment.verdict,
+                Verdict::Wrong,
+                "{} {solver:?}",
+                problem.name
+            );
+            if assessment.verdict == Verdict::VerifiedAnswer {
+                assert_eq!(assessment.run.x, exact, "{} {solver:?}", problem.name);
+            }
+        }
     }
 }
 

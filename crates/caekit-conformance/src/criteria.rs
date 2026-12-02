@@ -94,7 +94,10 @@ pub fn normwise_backward_error(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f64 {
 /// (DLAMCH's safe minimum) and `SAFE2 = SAFE1 / ε` with ε = [`LAPACK_EPS`]: a denominator above
 /// SAFE2 gives `|rᵢ| / denᵢ`, any other gives
 /// `(|rᵢ| + SAFE1) / (denᵢ + SAFE1)`. DGERFS uses `NZ = N + 1` for every row; the row count plus
-/// one is the CAEKit adaptation for sparse rows, documented in docs/conformance.md.
+/// one is the CAEKit adaptation for sparse rows, documented in docs/conformance.md. A second
+/// adaptation: a row whose residual is exactly 0 gives 0, because it is solved exactly; DGERFS's
+/// guard gives it 1 when its denominator is 0, which would pin ω at 1 for a decoupled row with
+/// zero load.
 pub fn componentwise_backward_error(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f64 {
     let residual = a.residual(x, b);
     let scale = a.abs_multiply(x);
@@ -105,7 +108,9 @@ pub fn componentwise_backward_error(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f
         let safe2 = safe1 / LAPACK_EPS;
         let denominator = scale[row] + b[row].abs();
         let r = residual[row].abs();
-        let ratio = if denominator > safe2 {
+        let ratio = if r == 0.0 {
+            0.0
+        } else if denominator > safe2 {
             r / denominator
         } else {
             (r + safe1) / (denominator + safe1)
@@ -122,7 +127,7 @@ pub fn componentwise_backward_error(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f
 /// UNFL / max(AXBI, (nz+1) UNFL))`.
 ///
 /// ε is [`LAPACK_EPS`], `UNFL` is `f64::MIN_POSITIVE` and `AXBI` the smallest entry of
-/// `|A| |x| + |b|`. DGET07 uses N
+/// `|A| |x| + |b|` (zero entries left out, as the rows they belong to are exact). DGET07 uses N
 /// where this uses `nz`, the largest number of stored entries in a row, for the same reason as
 /// [`componentwise_backward_error`]. A direct solver passes below [`THRESH`]; for an iterative
 /// solver the value is reported only (decision 3).
@@ -134,6 +139,9 @@ pub fn componentwise_ratio(a: &SparseMatrix, x: &[f64], b: &[f64], omega: f64) -
         .into_iter()
         .zip(b)
         .map(|(scale, b)| scale + b.abs())
+        // A zero entry belongs to a row with a zero residual, which ω counts as exact; left in,
+        // it would make the unit about 1 and the check vacuous.
+        .filter(|&scale| scale > 0.0)
         .fold(f64::INFINITY, f64::min);
     omega / (nz1 * LAPACK_EPS + nz1 * unfl / axbi.max(nz1 * unfl))
 }

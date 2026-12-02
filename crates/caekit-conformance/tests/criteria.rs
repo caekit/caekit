@@ -135,19 +135,28 @@ fn c3_componentwise_backward_error() {
 
 #[test]
 fn c3_componentwise_backward_error_takes_the_safe1_branch_near_underflow() {
-    // A = [1], x = [10⁻³⁰⁰], b = [10⁻³⁰⁰]: r = 0 and the denominator |A||x| + |b| = 2·10⁻³⁰⁰
-    // (doubling is exact). The row has one entry, so nz = 2, SAFE1 = 2·f64::MIN_POSITIVE and
+    // A = [1], x = [10⁻³⁰⁰], b = [3·10⁻³⁰⁰]: r = 2·10⁻³⁰⁰ ≠ 0 and the denominator
+    // |A||x| + |b| = 4·10⁻³⁰⁰. The row has one entry, so nz = 2, SAFE1 = 2·f64::MIN_POSITIVE and
     // SAFE2 = SAFE1/ε = 2⁻⁹⁶⁸ ≈ 4.0·10⁻²⁹², above the denominator. DGERFS then forms
-    // (0 + SAFE1) / (2·10⁻³⁰⁰ + SAFE1), not the plain ratio 0.
+    // (|r| + SAFE1) / (den + SAFE1), not the plain ratio 1/2; the same operations here give the
+    // same rounding.
     let a = dense(&[&[1.0]]);
     let safe1 = 2.0 * f64::MIN_POSITIVE;
-    assert!(2.0e-300 < safe1 / U);
-    let omega = componentwise_backward_error(&a, &[1.0e-300], &[1.0e-300]);
-    assert_eq!(omega, safe1 / (2.0e-300 + safe1));
-    assert!(omega > 0.0);
-    // A zero row with a zero residual gives (0 + SAFE1) / (0 + SAFE1) = 1, as in DGERFS.
+    let (x, b) = (1.0e-300_f64, 3.0e-300_f64);
+    let r = (b - x).abs();
+    let den = x + b;
+    assert!(den < safe1 / U && r != 0.0);
+    let omega = componentwise_backward_error(&a, &[x], &[b]);
+    assert_eq!(omega, (r + safe1) / (den + safe1));
+    assert_ne!(omega, r / den);
+    // A row solved exactly gives 0, also with a denominator in the guarded range or 0: the
+    // CAEKit adaptation. DGERFS would give SAFE1 / (den + SAFE1), and 1 for a zero row.
+    assert_eq!(
+        componentwise_backward_error(&a, &[1.0e-300], &[1.0e-300]),
+        0.0
+    );
     let zero_row = SparseMatrix::from_triplets(1, [(0, 0, 0.0)]).expect("in range");
-    assert_eq!(componentwise_backward_error(&zero_row, &[0.0], &[0.0]), 1.0);
+    assert_eq!(componentwise_backward_error(&zero_row, &[0.0], &[0.0]), 0.0);
 }
 
 #[test]
@@ -159,10 +168,14 @@ fn c3_componentwise_ratio() {
     // two.
     let ratio = componentwise_ratio(&a, &[1.0, 1.0], &[2.0, 5.0], 1.0 / 9.0);
     assert_eq!(ratio, (1.0 / 9.0) * 2f64.powi(52));
-    // AXBI = 0 (zero system): max(AXBI, 2·UNFL) = 2·UNFL, so the second term is 1 and the
-    // denominator is 1 + 2ε = 1 + 2⁻⁵², exact.
+    // A zero entry of |A||x| + |b| is left out of AXBI. For the zero system no entry remains,
+    // AXBI = +∞, the second term is 0 and the denominator is 2ε: the unit does not grow to 1,
+    // which would let any ω below 30 pass.
     let ratio = componentwise_ratio(&a, &[0.0, 0.0], &[0.0, 0.0], 0.5);
-    assert_eq!(ratio, 0.5 / (1.0 + 2.0 * U));
+    assert_eq!(ratio, 0.5 / (2.0 * U));
+    // One zero row and one row with |A||x| + |b| = 9: AXBI = 9, not 0.
+    let ratio = componentwise_ratio(&a, &[0.0, 1.0], &[0.0, 5.0], 1.0 / 9.0);
+    assert_eq!(ratio, (1.0 / 9.0) * 2f64.powi(52));
     // nz is the longest row: a 2 × 2 full matrix has nz + 1 = 3.
     let full = dense(&[&[2.0, 1.0], &[1.0, 2.0]]);
     let ratio = componentwise_ratio(&full, &[1.0, 1.0], &[3.0, 3.0], 3.0 * U);

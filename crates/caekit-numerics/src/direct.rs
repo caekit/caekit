@@ -147,7 +147,13 @@ impl StoredMatrix {
 /// The componentwise backward error `ω = maxᵢ |b − A x|ᵢ / (|A| |x| + |b|)ᵢ` of Oettli and Prager,
 /// with the underflow guard of LAPACK DGERFS: for row i with `nzᵢ` stored entries plus one,
 /// `SAFE1 = nzᵢ · f64::MIN_POSITIVE` and `SAFE2 = SAFE1 / UNIT_ROUNDOFF`, a denominator above
-/// SAFE2 gives `|rᵢ| / denᵢ` and any other `(|rᵢ| + SAFE1) / (denᵢ + SAFE1)`. NaN when a ratio is.
+/// SAFE2 gives `|rᵢ| / denᵢ` and any other `(|rᵢ| + SAFE1) / (denᵢ + SAFE1)`.
+///
+/// Two departures from DGERFS, the same as in the conformance suite's C3: a row whose residual is
+/// exactly 0 contributes 0, because it is solved exactly (DGERFS's guard gives it 1 when its
+/// denominator is 0, which would pin ω at 1 for a decoupled row with zero load); and a
+/// denominator that is not finite makes ω NaN, because the ratio then measures nothing. NaN
+/// when a ratio is NaN.
 fn componentwise_backward_error(matrix: &StoredMatrix, residual: &[f64], scale: &[f64]) -> f64 {
     let mut omega = 0.0_f64;
     for row in 0..matrix.size() {
@@ -155,7 +161,12 @@ fn componentwise_backward_error(matrix: &StoredMatrix, residual: &[f64], scale: 
         let safe1 = nz * f64::MIN_POSITIVE;
         let safe2 = safe1 / UNIT_ROUNDOFF;
         let r = residual[row].abs();
-        let ratio = if scale[row] > safe2 {
+        if !scale[row].is_finite() {
+            return f64::NAN;
+        }
+        let ratio = if r == 0.0 {
+            0.0
+        } else if scale[row] > safe2 {
             r / scale[row]
         } else {
             (r + safe1) / (scale[row] + safe1)
@@ -171,12 +182,56 @@ fn componentwise_backward_error(matrix: &StoredMatrix, residual: &[f64], scale: 
 /// The largest componentwise backward error accepted for an answer: [`ACCEPTANCE_THRESHOLD`]
 /// times the unit of LAPACK DGET07, `(m+1) ε + (m+1) UNFL / max(AXBI, (m+1) UNFL)`, with `m`
 /// the largest number of stored entries in a row, `UNFL = f64::MIN_POSITIVE` and `AXBI` the
-/// smallest entry of `|A| |x| + |b|`. The second term only matters near underflow.
+/// smallest positive entry of `|A| |x| + |b|`. The second term only matters near underflow. A
+/// zero entry is left out of AXBI, unlike in DGET07: its row has a zero residual, which
+/// [`componentwise_backward_error`] counts as exact, and with it the limit would grow to about
+/// [`ACCEPTANCE_THRESHOLD`] and accept any answer.
 fn backward_error_limit(matrix: &StoredMatrix, scale: &[f64]) -> f64 {
     let nz1 = (matrix.max_row_entries() + 1) as f64;
     let unfl = f64::MIN_POSITIVE;
-    let axbi = scale.iter().copied().fold(f64::INFINITY, f64::min);
+    let axbi = scale
+        .iter()
+        .copied()
+        .filter(|&s| s > 0.0)
+        .fold(f64::INFINITY, f64::min);
     ACCEPTANCE_THRESHOLD * (nz1 * UNIT_ROUNDOFF + nz1 * unfl / axbi.max(nz1 * unfl))
+}
+
+/// The normwise acceptance ratios of LAPACK, in units of [`UNIT_ROUNDOFF`], that the
+/// conformance suite applies to every direct answer: C1, `‖r‖₁ / (‖A‖₁ ‖x‖₁ u)` of DGET02, and C2,
+/// `‖r‖∞ / ((‖A‖∞ ‖x‖∞ + ‖b‖∞) u)` (Rigal and Gaches). Both are 0 for an exactly zero residual;
+/// C1 is `1/u` when `‖A‖₁` or `‖x‖₁` is zero and C2 is infinite when its denominator is.
+fn normwise_ratios(matrix: &StoredMatrix, x: &[f64], b: &[f64], residual: &[f64]) -> [f64; 2] {
+    let norm_one = |v: &[f64]| v.iter().fold(0.0_f64, |sum, value| sum + value.abs());
+    let norm_inf = |v: &[f64]| {
+        v.iter()
+            .fold(0.0_f64, |largest, value| largest.max(value.abs()))
+    };
+    if residual.iter().all(|&r| r == 0.0) {
+        return [0.0, 0.0];
+    }
+    let ones = vec![1.0; matrix.size()];
+    let a_one = matrix.scaled_norm_one(&ones);
+    let a_inf = (0..matrix.size())
+        .map(|row| {
+            matrix
+                .row(row)
+                .fold(0.0, |sum, (_, value)| sum + value.abs())
+        })
+        .fold(0.0_f64, f64::max);
+    let x_one = norm_one(x);
+    let residual_ratio = if a_one > 0.0 && x_one > 0.0 {
+        ((norm_one(residual) / a_one) / x_one) / UNIT_ROUNDOFF
+    } else {
+        1.0 / UNIT_ROUNDOFF
+    };
+    let denominator = a_inf * norm_inf(x) + norm_inf(b);
+    let backward_ratio = if denominator > 0.0 {
+        (norm_inf(residual) / denominator) / UNIT_ROUNDOFF
+    } else {
+        f64::INFINITY
+    };
+    [residual_ratio, backward_ratio]
 }
 
 /// The factorization `P A Pᵀ = L D Lᵀ` of a symmetric positive definite matrix, with `L` unit
@@ -421,10 +476,12 @@ impl LdltFactorization {
     }
 
     /// An estimate of `‖(S A S)⁻¹‖₁ = ‖S⁻¹ A⁻¹ S⁻¹‖₁`, with `S⁻¹ = diag(root_diagonal)`, from at
-    /// most five solves with the factors and one more, by the method of Hager (1984) as refined
-    /// by Higham (1988), cited in docs/provenance.md. It is a lower bound, usually within a
-    /// factor of 3, so the reciprocal condition number computed from it is an upper bound of the
-    /// true one. The matrix is symmetric, so solves with its transpose are solves with it. The
+    /// most nine solves with the factors and one more for Higham's alternating vector, by
+    /// Higham's (1988) algorithm 4.1 (LAPACK DLACN2), which refines Hager (1984); both are cited
+    /// in docs/provenance.md. In exact arithmetic it is a lower bound, usually within a factor of
+    /// 3; computed from rounded factors it can fall on either side of the true value when the
+    /// matrix is near singular to working precision. The matrix is symmetric, so solves with its
+    /// transpose are solves with it. The
     /// starting vectors and the choice of the largest entry (the first one on a tie) are fixed,
     /// so the estimate is deterministic.
     fn inverse_norm_one_estimate(&self, root_diagonal: &[f64]) -> f64 {
@@ -451,7 +508,9 @@ impl LdltFactorization {
         if n > 1 {
             let mut signs: Vec<f64> = y.iter().copied().map(sign).collect();
             let mut z = solve(&signs);
-            for _ in 0..4 {
+            // Higham (1988), algorithm 4.1, as LAPACK DLACN2: the first pass always moves to a
+            // unit vector, because a constant z passes the convergence test at x = e/n.
+            for pass in 0..4 {
                 let (j, largest) = z.iter().enumerate().fold((0, -1.0), |best, (i, value)| {
                     if value.abs() > best.1 {
                         (i, value.abs())
@@ -460,7 +519,7 @@ impl LdltFactorization {
                     }
                 });
                 let along_x: f64 = z.iter().zip(&x).fold(0.0, |sum, (z, x)| sum + z * x);
-                if largest <= along_x {
+                if pass > 0 && largest <= along_x {
                     break;
                 }
                 x = vec![0.0; n];
@@ -474,6 +533,9 @@ impl LdltFactorization {
                 }
                 estimate = next;
                 signs = next_signs;
+                if pass == 3 {
+                    break;
+                }
                 z = solve(&signs);
             }
         }
@@ -520,7 +582,10 @@ impl SparseAssembly {
     ///   entry of the matrix, both triangles, so an answer to the triangle that the
     ///   factorization reads is accepted only if it also answers the whole matrix;
     /// - the recomputed residual 2-norm is at most the threshold that this bound implies,
-    ///   `residual_threshold = ‖ω_max (|A| |x| + |b|)‖₂`.
+    ///   `residual_threshold = ‖ω_max (|A| |x| + |b|)‖₂`, which must be finite;
+    /// - the normwise ratios of LAPACK, `‖r‖₁ / (‖A‖₁ ‖x‖₁ u)` and
+    ///   `‖r‖∞ / ((‖A‖∞ ‖x‖∞ + ‖b‖∞) u)`, are below [`ACCEPTANCE_THRESHOLD`], as the conformance
+    ///   suite requires of every direct answer (C1 and C2).
     ///
     /// Otherwise the stage stops with [`StopReason::NumericalBreakdown`], a diagnostic, and a
     /// vector of zeros: no field of a refused solve is returned. `iterations` counts refinement
@@ -608,10 +673,20 @@ impl SparseAssembly {
                 return (refused, breakdown(record, diagnostic));
             }
         }
-        if !(omega < limit && true_residual <= threshold) {
+        if !(omega < limit && threshold.is_finite() && true_residual <= threshold) {
             let diagnostic = format!(
                 "the componentwise backward error {omega:e} is not below {limit:e}, or the \
                  residual is above its threshold; the answer is not accurate to working precision"
+            );
+            return (refused, breakdown(record, diagnostic));
+        }
+        let [residual_ratio, backward_ratio] =
+            normwise_ratios(&matrix, &solution.x, rhs, &residual);
+        if !(residual_ratio < ACCEPTANCE_THRESHOLD && backward_ratio < ACCEPTANCE_THRESHOLD) {
+            let diagnostic = format!(
+                "the normwise residual ratio {residual_ratio:e} or backward error ratio \
+                 {backward_ratio:e} is not below {ACCEPTANCE_THRESHOLD}; the answer is not \
+                 accurate to working precision"
             );
             return (refused, breakdown(record, diagnostic));
         }
@@ -790,6 +865,127 @@ mod tests {
             );
             assert!(x.iter().all(|&value| value == 0.0));
         }
+    }
+
+    /// From the independent review: a decoupled row with zero load made `|A||x| + |b|` zero in
+    /// that row, which pinned ω at 1, set the acceptance limit near 30 and let the answer to the
+    /// lower triangle of a nonsymmetric matrix through. A = [[2, 1, 0], [0, 2, 0], [0, 0, 1]],
+    /// b = (1, 1, 0), exact x = (1/4, 1/2, 0); the lower triangle gives (1/2, 1/2, 0).
+    #[test]
+    fn a_decoupled_zero_row_does_not_disable_the_acceptance() {
+        let mut assembly = SparseAssembly::new(3);
+        for (row, column, value) in [(0, 0, 2.0), (0, 1, 1.0), (1, 1, 2.0), (2, 2, 1.0)] {
+            assembly.add(row, column, value);
+        }
+        let (x, record) =
+            assembly.solve_direct_ordered(&[1.0, 1.0, 0.0], Permutation::identity(3), "test", "1");
+        // Refinement against the whole matrix reaches the exact answer, which is then accepted;
+        // the answer to the triangle alone is never returned.
+        assert_eq!(record.stop_reason, StopReason::Converged, "{record:?}");
+        assert_eq!(x, vec![0.25, 0.5, 0.0]);
+        assert_eq!(record.componentwise_backward_error, Some(0.0));
+
+        // The symmetric positive definite counterpart reports the ω of its exact answer, 0.
+        let mut spd = SparseAssembly::new(3);
+        for (row, column, value) in [
+            (0, 0, 4.0),
+            (0, 1, 1.0),
+            (1, 0, 1.0),
+            (1, 1, 3.0),
+            (2, 2, 1.0),
+        ] {
+            spd.add(row, column, value);
+        }
+        let (x, record) = spd.solve_direct(&[5.0, 4.0, 0.0], "test", "1");
+        assert_eq!(x, vec![1.0, 1.0, 0.0]);
+        assert_eq!(record.componentwise_backward_error, Some(0.0));
+        assert!(record.residual_threshold.is_some_and(|t| t < 1e-12));
+    }
+
+    /// From the independent review: when `|A||x| + |b|` overflows, ω was 0 and the residual
+    /// threshold infinite, so any answer passed. Now ω is NaN and the solve is refused.
+    #[test]
+    fn an_overflowing_scale_refuses_the_answer() {
+        let mut assembly = SparseAssembly::new(2);
+        for (row, column, value) in [(0, 0, 1.0), (0, 1, 0.5), (1, 0, 0.5), (1, 1, 1.0)] {
+            assembly.add(row, column, value);
+        }
+        let (x, record) = assembly.solve_direct(&[0.6e308, -0.6e308], "test", "1");
+        assert_eq!(record.stop_reason, StopReason::NumericalBreakdown);
+        assert!(x.iter().all(|&value| value == 0.0));
+        assert_eq!(record.componentwise_backward_error, None);
+    }
+
+    /// The underflow guard counts the stored entries of the row plus one: a row with one entry
+    /// has SAFE1 = 2 · f64::MIN_POSITIVE. A = [1], x = 10⁻³⁰⁰, b = 3·10⁻³⁰⁰.
+    #[test]
+    fn the_underflow_guard_uses_the_row_count_plus_one() {
+        let mut assembly = SparseAssembly::new(1);
+        assembly.add(0, 0, 1.0);
+        let matrix = StoredMatrix::from_rows(&assembly.rows);
+        let (residual, scale) = matrix.residual_and_scale(&[1.0e-300], &[3.0e-300]);
+        let safe1 = 2.0 * f64::MIN_POSITIVE;
+        assert_eq!(
+            componentwise_backward_error(&matrix, &residual, &scale),
+            (residual[0].abs() + safe1) / (scale[0] + safe1)
+        );
+    }
+
+    /// Factors of `1.4 A` used to refine with `A`: each step multiplies the error by
+    /// `1 − 1/1.4 = 2/7`, so ω keeps falling by more than half and only the step limit of five
+    /// ends the refinement (LAPACK DGERFS, `ITMAX = 5`).
+    #[test]
+    fn refinement_stops_at_the_step_limit() {
+        let exact = tridiagonal();
+        let mut scaled = SparseAssembly::new(3);
+        for (row, entries) in exact.rows.iter().enumerate() {
+            for (&column, &value) in entries {
+                scaled.add(row, column, 1.4 * value);
+            }
+        }
+        let factor = LdltFactorization::factor(&scaled, Permutation::identity(3))
+            .expect("positive definite");
+        let refined = factor
+            .solve_refined(&exact, &[8.0, 21.0, 36.0])
+            .expect("sizes agree");
+        // Five steps, LAPACK's ITMAX, written out so that the test does not follow the constant.
+        assert_eq!(refined.backward_errors.len(), 6);
+        assert_eq!(refined.returned, 5);
+        for pair in refined.backward_errors.windows(2) {
+            assert!(2.0 * pair[1] <= pair[0], "{:?}", refined.backward_errors);
+        }
+    }
+
+    /// From the independent review: unit diagonal, off-diagonal `−β vᵢ vⱼ` with
+    /// `v = (1, 1, −1, −1)` and `β = 1/4 − 2⁻²⁰`. `A⁻¹ e` is constant, so an estimator that tests
+    /// for convergence at its first pass stops at `‖A⁻¹ e‖₁ / n`, five times too low. Higham's
+    /// algorithm moves to a unit vector first and reaches the exact `‖A⁻¹‖₁`. The matrix is
+    /// `(1 + β) I − β v vᵀ` on unit diagonal; on `v` its eigenvalue is `1 − 3β`, on `v⊥` it is
+    /// `1 + β`. Equilibration is the identity, `‖A‖₁ = 1 + 3β`, and
+    /// `A⁻¹ = I/(1 + β) + β v vᵀ/((1 + β)(1 − 3β))`, whose largest absolute column sum is
+    /// `1/(1 + β) + 4β/((1 + β)(1 − 3β))`.
+    #[test]
+    fn the_condition_estimate_takes_a_unit_vector_first() {
+        let beta = 0.25 - pow2(-20);
+        let v = [1.0, 1.0, -1.0, -1.0];
+        let mut assembly = SparseAssembly::new(4);
+        for i in 0..4 {
+            for j in 0..4 {
+                let value = if i == j { 1.0 } else { -beta * v[i] * v[j] };
+                assembly.add(i, j, value);
+            }
+        }
+        let b = [1.0, 2.0, 3.0, 4.0];
+        let (_, record) = assembly.solve_direct(&b, "test", "1");
+        let inverse_norm = 1.0 / (1.0 + beta) + 4.0 * beta / ((1.0 + beta) * (1.0 - 3.0 * beta));
+        let exact = 1.0 / ((1.0 + 3.0 * beta) * inverse_norm);
+        let rcond = record
+            .reciprocal_condition_estimate
+            .expect("the factorization completes");
+        assert!(
+            (rcond - exact).abs() <= 1e-9 * exact,
+            "{rcond} against {exact}"
+        );
     }
 
     #[test]

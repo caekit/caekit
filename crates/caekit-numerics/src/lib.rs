@@ -127,9 +127,11 @@ pub struct Convergence {
     pub iterations: usize,
     /// Unit of the residual norms and of the threshold, as text, for example `W`, `N` or `Pa`.
     pub residual_unit: String,
-    /// Residual norm at or below which the stage counts as converged: the larger of the absolute
-    /// tolerance and the relative tolerance times the initial residual norm. `None` (JSON `null`)
-    /// when the stage broke down before the threshold was formed.
+    /// Residual norm that the residual must not exceed for the stage to converge. For an
+    /// iterative stage it is the whole test: the larger of the absolute tolerance and the
+    /// relative tolerance times the initial residual norm. A direct solve also requires its
+    /// pivots, condition estimate and backward errors to pass ([`SparseAssembly::solve_direct`]).
+    /// `None` (JSON `null`) when the stage broke down before the threshold was formed.
     pub residual_threshold: Option<f64>,
     /// Residual norm before the first iteration, followed by the norm after each iteration that
     /// produced a finite one. In the conjugate gradient solve the later entries are norms of the
@@ -150,14 +152,16 @@ pub struct Convergence {
     pub pivot_breakdown_row: Option<usize>,
     /// For a direct solve whose factorization completed: the estimate of the reciprocal
     /// condition number in the 1-norm of the symmetrically equilibrated matrix `S A S`,
-    /// `S = diag(1/√aᵢᵢ)`, dimensionless. The estimate of the norm of the inverse is a lower
-    /// bound, so this is an upper bound of the true value; a value below 2⁻⁵³ refuses the solve.
-    /// The key is omitted from JSON when absent.
+    /// `S = diag(1/√aᵢᵢ)`, dimensionless. In exact arithmetic the estimate of the norm of the
+    /// inverse is a lower bound, so this would be an upper bound of the true value; computed from
+    /// rounded factors it can fall on either side near 2⁻⁵³ (docs/conformance.md, section 3c). A
+    /// value below 2⁻⁵³ refuses the solve. The key is omitted from JSON when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reciprocal_condition_estimate: Option<f64>,
     /// For a direct solve that produced an answer: the componentwise backward error
-    /// `maxᵢ |b − A x|ᵢ / (|A| |x| + |b|)ᵢ` of the returned vector, dimensionless, recomputed
-    /// from every stored entry of the matrix. The key is omitted from JSON when absent.
+    /// `maxᵢ |b − A x|ᵢ / (|A| |x| + |b|)ᵢ` of the final iterate, dimensionless, recomputed
+    /// from every stored entry of the matrix; a row with a zero residual counts 0. The key is
+    /// omitted from JSON when absent or not finite.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub componentwise_backward_error: Option<f64>,
 }

@@ -203,6 +203,23 @@ fn ordering_digest(l: &SymbolicFactorization) -> String {
     digest.finish()
 }
 
+/// An irregular graph of 300 vertices with no mesh structure: vertex i is joined to
+/// `(i² + 7i + 3) mod 300` and to `(37i + 11) mod 300`. The quadratic map collides often, so the
+/// degrees vary from vertex to vertex, unlike on the generated meshes.
+fn irregular() -> SparseMatrix {
+    let n = 300;
+    let mut triplets: Vec<(usize, usize, f64)> = (0..n).map(|i| (i, i, 1.0)).collect();
+    for i in 0..n {
+        for j in [(i * i + 7 * i + 3) % n, (37 * i + 11) % n] {
+            if i != j {
+                triplets.push((i, j, 1.0));
+                triplets.push((j, i, 1.0));
+            }
+        }
+    }
+    SparseMatrix::from_triplets(n, triplets).expect("indices below n")
+}
+
 fn g1(k: usize) -> SparseMatrix {
     dirichlet_laplacian(CubeFamily::Kuhn, k)
         .expect("size within range")
@@ -219,7 +236,16 @@ fn g3(k: usize) -> SparseMatrix {
 /// same integers and digests, because the ordering and the analysis use integer arithmetic only.
 /// They are regression values, not derived ones: a change of the ordering that changes them must
 /// record the new values and the reason in docs/conformance.md.
-const GOLDEN: [Golden; 4] = [
+const GOLDEN: [Golden; 5] = [
+    Golden {
+        name: "irregular n=300",
+        matrix: irregular,
+        size: 300,
+        edges: 594,
+        natural: 13945,
+        ordered: 1852,
+        digest: "88d7387c8cbc04cded6a31fa8b817c881f5e74a911aaa57ff4a67cc51e71c479",
+    },
     Golden {
         name: "G1 Kuhn k=8",
         matrix: || g1(8),
