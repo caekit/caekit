@@ -14,7 +14,10 @@ pub use direct::{
     RefinedSolution, SPARSE_BACKWARD_ERROR_FACTOR, UNIT_ROUNDOFF,
 };
 pub use ordering::{InvalidStructure, Permutation, SymmetricPattern, approximate_minimum_degree};
-pub use quasidefinite::{MAX_REGULARIZED_REFINEMENT_STEPS, STATIC_REGULARIZATION, UnknownSign};
+pub use quasidefinite::{
+    MAX_REGULARIZED_REFINEMENT_STEPS, SINGULARITY_GROWTH_LIMIT, SINGULARITY_ITERATIONS,
+    STATIC_REGULARIZATION, UnknownSign,
+};
 pub use symbolic::SymbolicFactorization;
 
 /// Stopping settings of the iterative linear solver, read from a model's `linear_solver` object.
