@@ -915,7 +915,11 @@ mod tests {
     fn the_condition_threshold_includes_its_boundary() {
         assert!(condition_is_acceptable(UNIT_ROUNDOFF));
         assert!(condition_is_acceptable(1.0));
-        assert!(!condition_is_acceptable(UNIT_ROUNDOFF.next_down()));
+        // The next smaller double: a positive normal value minus one unit in its bit pattern.
+        // `f64::next_down` would say the same, but it is newer than the minimum Rust version.
+        let below = f64::from_bits(UNIT_ROUNDOFF.to_bits() - 1);
+        assert!(below < UNIT_ROUNDOFF);
+        assert!(!condition_is_acceptable(below));
         assert!(!condition_is_acceptable(0.0));
         assert!(!condition_is_acceptable(f64::NAN));
     }
