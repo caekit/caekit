@@ -92,7 +92,7 @@ Two conclusions follow:
 - The reference models solve in about 9 to 120 µs, which is comparable to the time it takes
   to parse them, so the solve does not dominate what is measured. Speed decisions, such as
   when the direct solver needs its supernodal stage, need larger benchmark models.
-  [Priority 1 of the roadmap](ROADMAP.md#1-mature-and-verify-existing-capabilities)
+  [Priority 2 of the roadmap](ROADMAP.md#2-verification-and-benchmarking)
   lists them.
 
 ## Recording a result

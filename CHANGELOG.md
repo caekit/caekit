@@ -63,8 +63,14 @@ version 1 of the model document keeps its meaning across all of them.
   to optional graphical interfaces, with acceptance criteria for every new capability. The
   comparison with a commercial suite moved to a technical reference section. No decision,
   prerequisite or open decision was dropped.
-- `docs/ROADMAP.md` places release 0.1.0 at the end of priority 3 as the first usable
-  version, and moves the basic usage examples, one worked example per implemented
-  capability, before it. Priority 4 now extends the examples after the release.
+- `docs/ROADMAP.md` is ordered by seven priorities: numerical core maturation,
+  verification and benchmarking, ten release capabilities, API and integration,
+  documentation and executable examples, release 0.1.0, and expansion after the release.
+  Release 0.1.0 requires ten capabilities (linear elastic deformation, stress and strain
+  analysis, steady-state and transient heat transfer, thermal expansion, modal analysis,
+  pressure drop analysis, 2D laminar flow, electrostatic analysis and conjugate heat
+  transfer), each with a minimum scope, its limits, dependencies and acceptance criteria.
+  The decisions this raises are listed for a maintainer. `docs/CAPABILITIES.md` shows the
+  status of each release capability today.
 
 [Unreleased]: https://github.com/caekit/caekit/commits/master

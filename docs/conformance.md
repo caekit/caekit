@@ -8,7 +8,7 @@
 > G1 to G9, and its tests judge the Jacobi-preconditioned conjugate gradient natively and
 > under WASI ([section 3](#3-what-jacobi-pcg-does-today)). The collection matrices and the
 > rows of the direct solver are still to come ([Next steps](#next-steps)). The suite serves
-> priority 1 of the [roadmap](ROADMAP.md#1-mature-and-verify-existing-capabilities):
+> priority 1 of the [roadmap](ROADMAP.md#1-numerical-core-maturation):
 > it fixes, test-first, what the core layer (sparse linear solvers, FE discretization,
 > mesh handling) must always satisfy, so that the in-house direct solver is developed to
 > meet it.
@@ -212,7 +212,7 @@ Decided on 30 November 2026, each as the research run recommended.
 1. Collection matrices follow once `sparse.tamu.edu` is reachable, so that the SHA-256
    manifest can be computed (decision 7).
 2. The direct solver is then developed against the suite, in the order of
-   [priority 1](ROADMAP.md#1-mature-and-verify-existing-capabilities). Its rows turn
+   [priority 1](ROADMAP.md#1-numerical-core-maturation). Its rows turn
    from honest refusal into verified answers, and C4, C6, C7 and C8 run on its factors.
 3. The FE benchmarks of [section 2c](#2c-fe-discretization-benchmarks) beyond the patch
    tests and the G4 nodal order study, and the remaining **[D]** figures (the research

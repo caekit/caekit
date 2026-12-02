@@ -80,7 +80,7 @@ and the layers above a concern use it only through its public items.
 
 A surface can be added or removed without changing any report. A graphical interface
 would be a separate project built on the published packages, outside this repository
-([roadmap](ROADMAP.md#8-optional-graphical-interfaces)). Changes to this layering
+([roadmap](ROADMAP.md#optional-graphical-interfaces)). Changes to this layering
 that are under consideration, such as a shared finite-element crate, a formats crate or a
 coupling layer, are items of the [roadmap](ROADMAP.md#priorities) and do not apply until a
 change implements them.
