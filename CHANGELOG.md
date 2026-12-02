@@ -70,14 +70,16 @@ version 1 of the model document keeps its meaning across all of them.
   analysis, steady-state and transient heat transfer, thermal expansion, modal analysis,
   pressure drop analysis, 2D laminar flow, electrostatic analysis and conjugate heat
   transfer), each with a minimum scope, its limits, dependencies and acceptance criteria.
-  The maintainer's decisions R1 to R6 are recorded: linear and quadratic tetrahedra with
-  manual selection and an accuracy-cost benchmark, a per-mode energy balance for modal
-  analysis, Taylor-Hood laminar flow open to a later finite-volume method, an optional
-  Reynolds limit for pressure drop, `cooling_channel` as the conjugate heat transfer of
-  0.1.0, and transient results at requested times. A new principle, the required accuracy
-  at minimum cost with benchmark-driven and manually selectable methods, is stated in the
-  roadmap and `docs/VISION.md`; automatic selection and adaptive time stepping are planned
-  after the release and do not block it. `docs/CAPABILITIES.md` shows the status of each
+  The maintainer's decisions R1 to R6 are recorded: linear tetrahedra only in 0.1.0 with
+  an accuracy-cost baseline, a per-mode energy balance for modal analysis, Taylor-Hood
+  laminar flow open to a later finite-volume method, an optional Reynolds limit for
+  pressure drop, `cooling_channel` as the conjugate heat transfer of 0.1.0, and backward
+  Euler with results at requested times for transient heat transfer. A new principle, the
+  required accuracy at minimum cost, is stated in the roadmap and `docs/VISION.md`: 0.1.0
+  offers one method per capability and no method selection, and advanced methods
+  (quadratic tetrahedra, higher-order and adaptive time stepping, other model dimensions
+  and flow methods) arrive after the release together with their benchmark-driven
+  automatic selection. `docs/CAPABILITIES.md` shows the status of each
   release capability today.
 
 [Unreleased]: https://github.com/caekit/caekit/commits/master
