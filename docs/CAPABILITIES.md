@@ -206,7 +206,8 @@ changes when its roadmap item changes.
 | Electric potential, field and capacitance between electrodes | Electrostatics | [Priority 3, release 0.1.0](ROADMAP.md#electrostatic-analysis) |
 | Find out from a program what CAEKit accepts | A machine-readable model schema and a capability listing | [Priority 4](ROADMAP.md#4-api-usability-and-integration) |
 | Use meshes from a mesher and view results in a post-processor | Gmsh MSH 4.1 import and VTU export | [Priority 4](ROADMAP.md#4-api-usability-and-integration) |
-| Bending-dominated parts, plane and axisymmetric cases | Quadratic tetrahedra, hexahedra, triangles | [Phase 1](ROADMAP.md#phase-1-elements-solvers-and-dc-conduction) |
+| Bending-dominated parts | Quadratic tetrahedra, selected manually per model | [Priority 3, release 0.1.0](ROADMAP.md#linear-elastic-deformation) |
+| Plane and axisymmetric cases, hexahedral meshes | Hexahedra, triangles for plane and axisymmetric solids | [Phase 1](ROADMAP.md#phase-1-elements-solvers-and-dc-conduction) |
 | Current in conductors | DC conduction | [Phase 1](ROADMAP.md#phase-1-elements-solvers-and-dc-conduction) |
 | Heating by electric current | One-way Joule heating | [Priority 7](ROADMAP.md#general-purpose-coupling) |
 | Buckling loads, vibration response, transient structural loads | Buckling, harmonic, response spectrum and transient structural analysis | [Phase 2](ROADMAP.md#phase-2-linear-dynamics-and-frequency-domain) |
@@ -214,6 +215,7 @@ changes when its roadmap item changes.
 | Plasticity, large deflection, radiation | A nonlinear framework | [Phase 4](ROADMAP.md#phase-4-nonlinear-framework) |
 | Three-dimensional flow and resolved conjugate heat transfer | A finite-volume flow core | [Phase 5](ROADMAP.md#phase-5-flow-and-vector-fields) |
 | Large models | Parallel execution | [Priority 7](ROADMAP.md#scalability-and-performance) |
+| The cheapest method that reaches a required accuracy | Adaptive time stepping; automatic selection of element order, model dimension and flow method | [Priority 7](ROADMAP.md#benchmark-driven-method-selection) |
 
 ## Discovering capabilities from a program
 

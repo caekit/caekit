@@ -51,10 +51,11 @@ their feedback can shape priority 7.
 versions of this page placed after the release: electrostatics, the eigen solver, mass
 matrices and quadratic triangles (formerly Phase 1); structural modal analysis, the time
 integrator and transient conduction (formerly Phase 2); the Newton driver (formerly
-Phase 4); and two-dimensional Taylor-Hood flow (formerly Phase 5). With them, the open
-decisions on the convergence of non-iterative stages and on large fields and series now
-block the release, and [new decisions](#decisions-needed-for-release-010) are needed.
-Nothing else was dropped or moved.
+Phase 4); two-dimensional Taylor-Hood flow (formerly Phase 5); and quadratic tetrahedra
+(formerly Phase 1), by [decision R1](#decisions-for-release-010). With them, the open
+decision on the convergence of non-iterative stages now blocks the release, and the
+maintainer took [six decisions](#decisions-for-release-010) for it. Nothing else was
+dropped or moved.
 
 **Relation to the decision on accuracy and speed.** The earlier decision that accuracy
 comes first, speed second and breadth third still holds within these priorities:
@@ -84,6 +85,29 @@ and this page relaxes none of them. These rules shape the order of the plan most
 - The library stays independent of every interface. The command-line tool, the bindings
   and any future graphical interface consume the documents and contain no physics
   ([ARCHITECTURE.md](ARCHITECTURE.md#layers-and-their-roles)).
+
+## Required accuracy at minimum cost
+
+Decided: CAEKit should reach the required accuracy with the least execution time and the
+least memory. This principle guides every choice of method, such as an element order, a
+linear solver, a discretization, the dimension of a model or a time step, and it relaxes no
+rule of [AGENTS.md](../AGENTS.md).
+
+- **Benchmark-driven.** Where CAEKit offers more than one method for a problem, the
+  methods are compared on the same reference problems at equivalent measured accuracy,
+  and their execution time and peak memory are recorded in [benchmarks.md](benchmarks.md)
+  with the hardware, operating system, toolchain and command. The accuracy is measured
+  against the analytical reference of the problem, not estimated.
+- **Manual selection.** Wherever more than one method exists, a model can select it through
+  an optional field. Its absence keeps the existing default, so earlier documents keep
+  their meaning and digests.
+- **Automatic selection later.** Selecting a method, a model dimension or a time step
+  automatically from the characteristics, size and target accuracy of a problem is planned
+  in [priority 7](#benchmark-driven-method-selection). No such mechanism is a requirement
+  of release 0.1.0.
+- **Every method stands on its own.** Each selectable method meets the
+  [acceptance criteria](#acceptance-criteria-for-a-capability) by itself, and the report
+  names the method that ran.
 
 ## Acceptance criteria for a capability
 
@@ -132,8 +156,8 @@ symmetric positive definite systems. The release capabilities need more. In orde
    shape functions and quadrature for linear and quadratic triangles and tetrahedra,
    generic scalar and vector operators, and consistent mass and heat-capacity matrices;
    and a two-dimensional triangular mesh type in `caekit-mesh`. An existing kind moves to
-   `caekit-fem` only if its reports stay bitwise identical. Whether the release needs
-   quadratic tetrahedra is [decision R1](#decisions-needed-for-release-010).
+   `caekit-fem` only if its reports stay bitwise identical. Quadratic tetrahedra are
+   required for the structural release capabilities ([decision R1](#decisions-for-release-010)).
 4. **A generalized symmetric eigen solver** for the lowest eigenpairs of `K x = λ M x`, by
    shift-invert on the LDLᵀ factorization (Lanczos with full reorthogonalization, or
    subspace iteration). Its starting vectors are fixed by a stated rule instead of drawn at
@@ -191,6 +215,12 @@ the direct solver covers; they stay in [Phase 1](#phase-1-elements-solvers-and-d
    recovery exists ([decision 8](conformance.md#5-decisions)).
 4. **The native and WASI comparison** of every new solver of priority 1, in the
    conformance suite and in `scripts/verify-reference-cases.mjs`.
+5. **Accuracy-cost comparisons**, by the [principle](#required-accuracy-at-minimum-cost)
+   of required accuracy at minimum cost: where a capability offers more than one method,
+   first the linear and quadratic tetrahedra of [R1](#decisions-for-release-010), the
+   benchmark records, for stated error levels against the analytical reference, the mesh
+   that each method needs and its execution time and peak memory. The method and the
+   results are recorded in [benchmarks.md](benchmarks.md).
 
 - **Exit criteria:**
   - Every existing kind has a benchmark model whose solve dominates its measured time,
@@ -242,26 +272,26 @@ The order of the work follows the prerequisites:
 | | |
 | --- | --- |
 | Engineering problem | How a three-dimensional part deforms under surface loads, body forces and supports, and which reactions the supports carry |
-| Minimum 0.1.0 scope | Static, isotropic, linear elasticity with small strain and one material on tetrahedra. Displacement per component, traction and pressure boundaries, a uniform body force, and supports that remove all six rigid-body modes |
+| Minimum 0.1.0 scope | Static, isotropic, linear elasticity with small strain and one material on linear and quadratic tetrahedra, with the element order selected manually in the model. Displacement per component, traction and pressure boundaries, a uniform body force, and supports that remove all six rigid-body modes |
 | Builds on | `elastic_solid` on linear tetrahedra, which is Experimental because its error on curved fields is not measured |
-| Work before the release | The curved-field refinement study of [priority 2](#2-verification-and-benchmarking); a choice of the direct solver as an optional field whose absence keeps today's solver and digests; a benchmark model; quadratic tetrahedra if [R1](#decisions-needed-for-release-010) requires them |
-| Not in 0.1.0 | Several materials, anisotropy, contact, large deformation, plasticity, dynamics other than modal analysis, buckling, beams and shells, point loads and elastic supports. Linear tetrahedra are too stiff in bending and near incompressibility; the physics page states the measured error |
-| Technical dependencies | LDLᵀ of priority 1, for the direct option; quadratic tetrahedra in `caekit-fem`, if R1 requires them |
-| Specific acceptance | The existing patch test and load integrals; the curved-field reference with its measured displacement order (2 in the L2 norm expected for linear elements); with quadratic tetrahedra, quadratic fields reproduced exactly and order 3 measured |
-| Decisions | [R1](#decisions-needed-for-release-010) |
+| Work before the release | The curved-field refinement study of [priority 2](#2-verification-and-benchmarking); quadratic tetrahedra, with the element order as an optional field whose absence keeps linear tetrahedra and today's digests; a choice of the direct solver as an optional field of the same kind; a benchmark model; the accuracy-cost comparison of both element orders |
+| Not in 0.1.0 | Several materials, anisotropy, contact, large deformation, plasticity, dynamics other than modal analysis, buckling, beams and shells, point loads and elastic supports, automatic selection of the element order. Linear tetrahedra are too stiff in bending and near incompressibility; the physics page states the measured error of each element order |
+| Technical dependencies | LDLᵀ of priority 1, for the direct option; quadratic tetrahedra in `caekit-fem` |
+| Specific acceptance | The existing patch test and load integrals; the curved-field reference with its measured displacement order (2 in the L2 norm expected for linear elements); with quadratic tetrahedra, quadratic fields reproduced exactly and order 3 measured; for stated error levels on the curved-field reference, the mesh, execution time and peak memory that each element order needs, recorded in [benchmarks.md](benchmarks.md) |
+| Decisions | [R1](#decisions-for-release-010), decided |
 
 ### Stress and strain analysis
 
 | | |
 | --- | --- |
 | Engineering problem | The stresses and strains in a statically loaded three-dimensional part, to compare them with allowable values and locate their peaks |
-| Minimum 0.1.0 scope | The Cauchy stress tensor, the von Mises stress, the small-strain tensor and the principal stresses of the static analysis of [linear elastic deformation](#linear-elastic-deformation) and of [thermal expansion](#thermal-expansion), at cell centroids, with the strain energy and the support reactions |
+| Minimum 0.1.0 scope | The Cauchy stress tensor, the von Mises stress, the small-strain tensor and the principal stresses of the static analysis of [linear elastic deformation](#linear-elastic-deformation) and of [thermal expansion](#thermal-expansion), for either element order, at cell centroids, with the strain energy and the support reactions |
 | Builds on | The `cauchy_stress`, `von_mises_stress` and `elastic_energy` outputs of `elastic_solid` and `thermoelastic_solid`. Strain and principal-stress outputs are new; they are additive outputs, so existing reports and digests do not change |
 | Work before the release | Strain and principal-stress outputs with a stated ordering and sign convention (tension positive); the measured stress and strain orders; a second reference with a stress gradient in more than one direction |
 | Not in 0.1.0 | Nodal stress recovery (averaging or superconvergent patch recovery), stress linearization, failure criteria other than von Mises, fatigue. At re-entrant corners and point supports the stress is singular and does not converge; the physics page states this |
 | Technical dependencies | Linear elastic deformation; the stress refinement of priority 2 |
-| Specific acceptance | On the curved-field reference, `σ_xx = b (L − x)` and `ε_xx = b (L − x)/(λ + 2μ)` with their measured orders (1 expected for cell values of linear tetrahedra); the Lamé solution of a thick-walled cylinder under internal pressure; a balance of the strain energy against half the work of the applied loads and the support reactions (Clapeyron's theorem), with signed terms |
-| Decisions | [R1](#decisions-needed-for-release-010), which changes the expected orders |
+| Specific acceptance | On the curved-field reference, `σ_xx = b (L − x)` and `ε_xx = b (L − x)/(λ + 2μ)` with their measured orders for each element order (1 expected for cell values of linear tetrahedra, 2 for quadratic tetrahedra); the Lamé solution of a thick-walled cylinder under internal pressure; a balance of the strain energy against half the work of the applied loads and the support reactions (Clapeyron's theorem), with signed terms |
+| Decisions | [R1](#decisions-for-release-010), decided; the expected orders depend on the element order |
 
 ### Steady-state heat transfer
 
@@ -281,39 +311,39 @@ The order of the work follows the prerequisites:
 | | |
 | --- | --- |
 | Engineering problem | How the temperatures of a part evolve after a change of boundary temperature, heat flux, convection or heat generation, such as heat-up and cool-down times |
-| Minimum 0.1.0 scope | Transient three-dimensional conduction `ρ c_p ∂T/∂t = ∇·(k ∇T) + q` on tetrahedra; one or several materials with constant conductivity, density and specific heat; a uniform initial temperature or an initial nodal field; the boundary conditions of steady-state heat transfer, constant in time; a fixed implicit time step; the temperature field, boundary heat rates and stored energy at requested times |
+| Minimum 0.1.0 scope | Transient three-dimensional conduction `ρ c_p ∂T/∂t = ∇·(k ∇T) + q` on tetrahedra; one or several materials with constant conductivity, density and specific heat; a uniform initial temperature or an initial nodal field; the boundary conditions of steady-state heat transfer, constant in time; a fixed implicit time step; the temperature field, boundary heat rates and stored energy at requested times, at most a stated number of them, inline in the report; one `Convergence` per time step |
 | Builds on | A new additive kind on the conduction assembly and the heat-capacity matrix |
 | Work before the release | The kind, its outputs at requested times, its stage records and its balances |
-| Not in 0.1.0 | Boundary values that vary in time, adaptive time steps, phase change, temperature-dependent properties, radiation, moving sources, thermal stress during the transient |
+| Not in 0.1.0 | Boundary values that vary in time, adaptive time steps (planned in [priority 7](#benchmark-driven-method-selection)), phase change, temperature-dependent properties, radiation, moving sources, thermal stress during the transient |
 | Technical dependencies | The time integrator and the heat-capacity matrix of priority 1 |
 | Specific acceptance | A slab with fixed face temperatures `T_s`, insulated lateral faces and an initial field `T_s + A sin(π x/L)`, whose exact solution is `T_s + A sin(π x/L) exp(−π² α t/L²)` with `α = k/(ρ c_p)`; the measured temporal order (1 for backward Euler, 2 for the second-order scheme) and spatial order (2); the steady solution of steady-state heat transfer as the long-time limit; per step, the change of stored energy equals the net boundary inflow and the generation over the step, as signed terms; a run that stops at a step returns no fields |
-| Decisions | [R6](#decisions-needed-for-release-010) and the open decision on large fields and series |
+| Decisions | [R6](#decisions-for-release-010), decided. Long histories beyond the requested times stay with the open decision on large fields and series |
 
 ### Thermal expansion
 
 | | |
 | --- | --- |
 | Engineering problem | The deformation and stress that a temperature field causes in a part that cannot expand freely |
-| Minimum 0.1.0 scope | Steady conduction followed by one-way thermoelastic equilibrium on the same tetrahedral mesh; one material with a constant expansion coefficient and a stress-free reference temperature; the thermal conditions of steady-state heat transfer and the mechanical conditions of linear elastic deformation |
+| Minimum 0.1.0 scope | Steady conduction followed by one-way thermoelastic equilibrium on the same tetrahedral mesh; one material with a constant expansion coefficient and a stress-free reference temperature; the mechanical stage on linear or quadratic tetrahedra, selected manually; the thermal conditions of steady-state heat transfer and the mechanical conditions of linear elastic deformation |
 | Builds on | `thermoelastic_solid`, Implemented |
 | Work before the release | The measured stress order of priority 2; the strain outputs of [stress and strain analysis](#stress-and-strain-analysis), with the thermal strain reported separately from the total; a benchmark model; a worked example, since it has none today |
 | Not in 0.1.0 | Several materials, temperature-dependent properties, deformation feeding back into heat flow, thermal stress during a transient |
 | Technical dependencies | Steady-state heat transfer, linear elastic deformation, stress and strain analysis |
 | Specific acceptance | The existing stress-free expansion, restrained expansion and temperature-gradient references, with the measured displacement and stress orders |
-| Decisions | [R1](#decisions-needed-for-release-010), for the mechanical part |
+| Decisions | [R1](#decisions-for-release-010), decided, for the mechanical stage. Whether the heat stage of a quadratic mesh also uses quadratic elements is settled with the accuracy-cost comparison |
 
 ### Modal analysis
 
 | | |
 | --- | --- |
 | Engineering problem | The natural frequencies and vibration mode shapes of a three-dimensional part, to keep them away from the frequencies that excite it |
-| Minimum 0.1.0 scope | Undamped free vibration of an isotropic linear elastic solid on tetrahedra with a consistent mass matrix from the density; the displacement supports of linear elastic deformation, or none; the lowest requested number of modes; natural frequencies in Hz, mass-normalized mode shapes, and participation factors and effective masses per global direction |
+| Minimum 0.1.0 scope | Undamped free vibration of an isotropic linear elastic solid on linear or quadratic tetrahedra, selected manually, with a consistent mass matrix from the density; the displacement supports of linear elastic deformation, or none; the lowest requested number of modes; natural frequencies in Hz, mass-normalized mode shapes, and participation factors and effective masses per global direction |
 | Builds on | A new additive kind on the stiffness of `elastic_solid` and a new mass matrix |
 | Work before the release | The kind, its outputs, the ordering and sign rule of its modes, its stage records and its balances |
 | Not in 0.1.0 | Damping, prestress, rotating parts, harmonic and transient response, buckling, acoustic modes, beams and shells, modes in a frequency band, lumped masses |
 | Technical dependencies | The eigen solver, LDLᵀ and the mass matrix of priority 1; linear elastic deformation |
-| Specific acceptance | A prismatic bar fixed at one end with sliding supports on its lateral faces, whose axial modes, identified by their shapes, have `ω_n = (2n − 1) π/(2L) √((λ + 2μ)/ρ)`, with the measured eigenvalue order (2 expected for linear tetrahedra) and frequencies that approach the exact ones from above, as a consistent mass matrix gives; six zero frequencies, to a stated threshold, for a body without supports; the exact total mass; the recomputed residual ‖Kφ − ω²Mφ‖ of every mode; a stated ordering, normalization and sign rule, also for repeated frequencies |
-| Decisions | [R2](#decisions-needed-for-release-010) and the open decision on the convergence of non-iterative stages |
+| Specific acceptance | A prismatic bar fixed at one end with sliding supports on its lateral faces, whose axial modes, identified by their shapes, have `ω_n = (2n − 1) π/(2L) √((λ + 2μ)/ρ)`, with the measured eigenvalue order (2 expected for linear and 4 for quadratic tetrahedra) and frequencies that approach the exact ones from above, as a consistent mass matrix gives; six zero frequencies, to a stated threshold, for a body without supports; the exact total mass; the recomputed residual ‖Kφ − ω²Mφ‖ of every mode; per mode, the signed balance of kinetic against strain energy, `ω² φᵀMφ/2 − φᵀKφ/2`, closes, and the sum of the effective masses is reported against the total mass as a ratio, not as a balance; a stated ordering, normalization and sign rule, also for repeated frequencies |
+| Decisions | [R1](#decisions-for-release-010) and [R2](#decisions-for-release-010), decided; the open decision on the convergence of non-iterative stages |
 
 ### Pressure drop analysis
 
@@ -322,24 +352,24 @@ The order of the work follows the prerequisites:
 | Engineering problem | The pressure loss for a given flow, or the flow for a given pressure difference, in a straight pipe or a narrow channel |
 | Minimum 0.1.0 scope | Steady, fully developed, laminar flow of an incompressible Newtonian fluid in a circular pipe and between parallel plates; a pressure drive or a volume-flow drive; pressure loss, flow rates, velocity profile, wall shear and Reynolds number |
 | Builds on | `laminar_channel` for parallel plates, Implemented. The circular pipe is new: an additive kind, or an optional cross-section field whose absence keeps today's plates and digests |
-| Work before the release | The circular pipe on a radial line mesh; a benchmark model for each geometry |
-| Not in 0.1.0 | Turbulent and transitional flow, entrance length, fittings and other minor losses, rough walls, ducts other than circular pipes and parallel plates, pipe networks, compressibility, non-Newtonian fluids |
+| Work before the release | The circular pipe on a radial line mesh; an optional Reynolds limit for the pipe and the channel, absent by default, beyond which the run stops with a stated stop reason and returns no fields; a benchmark model for each geometry |
+| Not in 0.1.0 | Turbulent and transitional flow, entrance length, fittings and other minor losses, rough walls, ducts other than circular pipes and parallel plates, pipe networks, compressibility, non-Newtonian fluids. Without the optional limit, the solver does not check that the flow is laminar, and the physics page states the limit |
 | Technical dependencies | None beyond the existing line meshes and solvers |
 | Specific acceptance | Hagen-Poiseuille, `Δp = 128 μ L Q/(π D⁴)` with the parabolic profile, and the measured order of the radial discretization; the axial balance of the pressure force against the wall shear force; both drives |
-| Decisions | [R4](#decisions-needed-for-release-010) |
+| Decisions | [R4](#decisions-for-release-010), decided |
 
 ### Laminar flow
 
 | | |
 | --- | --- |
 | Engineering problem | The velocity and pressure of a slow, viscous flow in a two-dimensional geometry, such as a channel with a step or an obstacle, or a driven cavity, and the forces on its walls |
-| Minimum 0.1.0 scope | Steady two-dimensional incompressible Navier-Stokes flow of a Newtonian fluid with constant density and viscosity, with Stokes flow as its limit; Taylor-Hood triangles (quadratic velocity, linear pressure); no-slip walls with an optional tangential wall velocity, prescribed inlet velocity, prescribed outlet pressure or a traction-free outlet, and symmetry lines; velocity and pressure fields, the flow rate through each boundary and the force on each wall |
-| Builds on | A new additive kind; its home is [R3](#decisions-needed-for-release-010) |
+| Minimum 0.1.0 scope | Steady two-dimensional incompressible Navier-Stokes flow of a Newtonian fluid with constant density and viscosity, with Stokes flow as its limit; Taylor-Hood triangles (quadratic velocity, linear pressure); no-slip walls with an optional tangential wall velocity, prescribed inlet velocity as a uniform value or as nodal values, prescribed outlet pressure or a traction-free outlet, and symmetry lines; velocity and pressure fields, the flow rate through each boundary and the force on each wall |
+| Builds on | A new additive kind in `caekit-fluids` on `caekit-fem` ([R3](#decisions-for-release-010)). The absence of a method field means Taylor-Hood, so a later finite-volume method can be added as an option without changing the meaning of existing documents |
 | Work before the release | The kind, its conditions, outputs, stage records and balances |
 | Not in 0.1.0 | Transient flow, turbulence, three dimensions, heat transfer in the flow, compressibility, free surfaces, non-Newtonian fluids, stabilized formulations. Without stabilization, the Galerkin formulation fails at high cell Reynolds numbers: Newton may then not converge and the run returns no field. The physics page states the measured limit |
 | Technical dependencies | Quadratic triangles and the triangular mesh, pivoted LDLᵀ, LU and the Newton driver of priority 1 |
 | Specific acceptance | Plane Poiseuille and Couette flows, which lie in the Taylor-Hood space and are reproduced to rounding; the Kovasznay flow, an exact Navier-Stokes solution, with measured orders (3 for velocity and 2 for pressure in the L2 norm expected); quadratic Newton convergence; signed mass and momentum balances over the boundaries; the measured discrete divergence |
-| Decisions | [R3](#decisions-needed-for-release-010). The open decision on a reference rule for flows without a closed form is not needed while every reference is an exact solution |
+| Decisions | [R3](#decisions-for-release-010), decided. The open decision on a reference rule for flows without a closed form is not needed while every reference is an exact solution |
 
 ### Electrostatic analysis
 
@@ -359,13 +389,13 @@ The order of the work follows the prerequisites:
 | | |
 | --- | --- |
 | Engineering problem | How much heat a coolant removes from a heated solid wall, and the temperatures of the coolant and the wall |
-| Minimum 0.1.0 scope | Laminar channel flow, wall conduction and coolant energy transport, coupled two-way across nonmatching meshes with a supplied film coefficient: today's `cooling_channel`, unless [R5](#decisions-needed-for-release-010) sets a wider scope |
+| Minimum 0.1.0 scope | Laminar channel flow, wall conduction and coolant energy transport, coupled two-way across nonmatching meshes with a supplied film coefficient: today's `cooling_channel` ([R5](#decisions-for-release-010)) |
 | Builds on | `cooling_channel`, Implemented |
 | Work before the release | A benchmark model; a worked example, since it has none today |
-| Not in 0.1.0 | A film coefficient computed from the flow, heat flux or convection on the hot face, a resolved two- or three-dimensional conjugate solve, turbulence, temperature-dependent properties, phase change |
-| Technical dependencies | Pressure drop analysis and steady-state heat transfer; laminar flow, if R5 requires a resolved solve |
+| Not in 0.1.0 | A film coefficient computed from the flow, heat flux or convection on the hot face, a resolved two- or three-dimensional conjugate solve and the selection between 1D, 2D and 3D models (planned in [priority 7](#benchmark-driven-method-selection)), turbulence, temperature-dependent properties, phase change |
+| Technical dependencies | Pressure drop analysis and steady-state heat transfer |
 | Specific acceptance | The existing thermal-circuit reference, the closing energy balances and the first-order refinement of the upwind energy equation |
-| Decisions | [R5](#decisions-needed-for-release-010) |
+| Decisions | [R5](#decisions-for-release-010), decided |
 
 ## 4. API, usability and integration
 
@@ -443,8 +473,9 @@ this priority does not defer them. In order:
 ## 7. Expansion after 0.1.0
 
 After the release, work continues in this order: capability expansion in phases,
-general-purpose coupling, then scalability. Examples grow with every capability and with
-the feedback of users. Graphical interfaces are considered last.
+general-purpose coupling, then scalability. Benchmark-driven method selection follows as
+its prerequisites arrive. Examples grow with every capability and with the feedback of
+users. Graphical interfaces are considered last.
 
 ### Capability expansion in phases
 
@@ -464,12 +495,11 @@ New physics arrives in phases ordered by prerequisites.
 - **Deliverables:**
   - GMRES or BiCGStab with ILU.
   - Hexahedra, and triangles for plane and axisymmetric solids and heat conduction.
-  - Quadratic tetrahedra, unless [R1](#decisions-needed-for-release-010) brings them
-    before the release.
   - DC conduction in `caekit-electromagnetics`.
 - **Prerequisites:** `caekit-fem` and the triangular mesh of priority 1.
 - **Exit criteria:**
-  - Quadratic and hexahedral elements show the expected order.
+  - Hexahedra and the plane and axisymmetric triangles show the expected order, and join
+    the accuracy-cost comparisons of priority 2.
   - The Krylov solvers agree with the direct solver on every reference model that both
     solve.
   - References: the resistance `L/(σ A)` of a straight conductor and a two-conductor
@@ -606,6 +636,43 @@ This phase can run alongside Phase 2.
   - Cavity modes.
   - Thin-lens and paraxial formulas.
 
+### Benchmark-driven method selection
+
+This puts the [principle](#required-accuracy-at-minimum-cost) of required accuracy at minimum
+cost into practice. None of it is a requirement of release 0.1.0. Each item keeps manual
+selection, and its prerequisites include the methods it chooses between. In order:
+
+1. **Adaptive time stepping** for transient heat transfer
+   ([R6](#decisions-for-release-010)): the step grows where the solution changes slowly and
+   shrinks where it changes fast, controlled by a local error estimate, so that a stated
+   accuracy is kept with fewer steps.
+2. **Automatic selection of the element order** of the structural capabilities
+   ([R1](#decisions-for-release-010)) from the characteristics, size and target accuracy of
+   a problem.
+3. **Selection between 1D, 2D and 3D conjugate heat transfer models**
+   ([R5](#decisions-for-release-010)), once the resolved models of Phase 5 exist.
+4. **Selection between finite-element and finite-volume flow methods**
+   ([R3](#decisions-for-release-010)), once the finite-volume core of Phase 5 exists.
+
+- **Rules:**
+  - A selection is opt-in through an optional field, so existing documents keep their
+    meaning and digests.
+  - It is deterministic: it depends only on the model and on fixed rules derived from the
+    recorded benchmarks, never on timings taken during a run, because library crates use no
+    clock. The same document selects the same method on every platform.
+  - The report names the selected method, element order, model dimension or time steps.
+- **Prerequisites:** the accuracy-cost comparisons of
+  [priority 2](#2-verification-and-benchmarking) for the methods involved; a local error
+  estimate for item 1; for a target accuracy given as a model input, an a posteriori error
+  estimate whose reliability is measured against the analytical references.
+- **Exit criteria:**
+  - On the benchmark set, every selection meets the target accuracy, measured against the
+    analytical reference.
+  - It needs no more execution time and memory than the best manual choice by more than a
+    stated margin, measured and recorded in [benchmarks.md](benchmarks.md).
+  - Adaptive time stepping reaches the accuracy of the fixed-step run of the same tolerance
+    with fewer steps, on the transient references.
+
 ### General-purpose coupling
 
 Today each coupled case is one hand-written physics kind: `cooling_channel` couples flow
@@ -682,6 +749,7 @@ document by hand. When it is considered:
 | Priority | Accuracy, then speed, then breadth ([Priorities](#priorities)) | The value of CAEKit is a result that can be trusted and reproduced. |
 | Product priorities | The seven [priorities](#priorities), in that order. They replace the earlier eight priorities, which placed the release before any new physics | The numerical core is verified before the capabilities that use it, and the capabilities before the interfaces and documentation that present them; breadth and scale beyond the release follow evidence. |
 | First release | Release 0.1.0 is [priority 6](#6-release-010): it follows priorities 1 to 5 and needs the [ten capabilities](#3-the-ten-release-capabilities) of priority 3 to be Implemented. This replaces the earlier decision to release at the end of the packaging priority, after the basic usage examples | The first release covers the basic problems of structures, heat transfer, flow and electrostatics, so that its first users can apply it to real work and give feedback before breadth grows further. |
+| Method selection | The required accuracy at minimum execution time and memory: methods are compared by benchmarks at equivalent accuracy, selectable manually wherever more than one exists, and selected automatically only after 0.1.0 ([principle](#required-accuracy-at-minimum-cost)) | Accuracy comes first; among methods that reach it, the cheapest one serves users best, and only measurements can show which one that is. |
 | Positioning | A general-purpose, embeddable library defined by the engineering problems it solves ([VISION.md](VISION.md)) | Commercial suites are a [technical reference](#technical-reference-comparison-with-a-commercial-suite) for breadth; they do not define CAEKit's identity or order. |
 | Direct solver | In-house, simplicial first, supernodal only when benchmarks require it, which is not a release requirement ([priority 1](#1-numerical-core-maturation)) | It keeps the reference path deterministic and free of dependencies. The reference models are small, and the simplicial factorization is the part of a direct solver that is simplest to verify. `faer` (MIT) stays a candidate for the supernodal stage if an in-house one cannot meet a measured need, with default features off, no runtime SIMD or FMA dispatch and bitwise-identical results on CI hosts. |
 | Conformance acceptance | LAPACK's THRESH = 30 for the residual, componentwise, reconstruction and forward-error ratios; the conjugate gradient is gated by its normwise backward error against `rtol` and by the agreement of its reported and recomputed residuals; the componentwise backward error gates direct solvers and is only reported for iterative ones ([conformance.md, decisions 1 to 3](conformance.md#5-decisions)) | The ratios and the threshold are the ones LAPACK's own test suite uses, so a pass means the same as there. Iterative solvers stop on a normwise residual, so only that can be required of them. |
@@ -696,6 +764,21 @@ Methods are taken from published sources and cited in [provenance.md](provenance
 they are implemented. No code is ported from CSparse or from SuiteSparse LDL, which are LGPL-2.1+
 licensed. AMD, CAMD and COLAMD are BSD-3-licensed.
 
+### Decisions for release 0.1.0
+
+The maintainer took these decisions on 2 December 2026 for the
+[ten release capabilities](#3-the-ten-release-capabilities). The future work they name is
+planned in [priority 7](#benchmark-driven-method-selection) and does not block the release.
+
+| ID | Decision | Choice | Planned after 0.1.0 |
+| --- | --- | --- | --- |
+| R1 | Element order of the three-dimensional structural capabilities | Linear and quadratic tetrahedra, both in 0.1.0, selected manually through an optional field whose absence keeps linear tetrahedra. Both orders are benchmarked for accuracy, execution time and peak memory at equivalent accuracy ([priority 2](#2-verification-and-benchmarking)) | Automatic selection of the element order from the characteristics, size and target accuracy of a problem |
+| R2 | The balance of an eigen stage | Per mode, the signed balance of kinetic against strain energy, `ω² φᵀMφ/2 − φᵀKφ/2`; the sum of the effective masses is reported against the total mass as a ratio, not as a balance | None |
+| R3 | Method and home of two-dimensional laminar flow | Taylor-Hood finite elements in `caekit-fluids` on `caekit-fem`, with prescribed velocities as a uniform value or as nodal values. The document and the crates stay open to a finite-volume method: the absence of a method field means Taylor-Hood | Selection between finite-element and finite-volume methods by problem characteristics and benchmark results, once the finite-volume core of Phase 5 exists |
+| R4 | The laminar limit of pressure drop analysis | The limit stays stated on the physics page, and the Reynolds number is reported. An optional Reynolds limit, absent by default, stops the run beyond it. No turbulent correlations | None |
+| R5 | The scope of conjugate heat transfer | Today's `cooling_channel` for 0.1.0; resolved conjugate solves stay in Phase 5 | Selection between 1D, 2D and 3D models by the required accuracy and the computational cost |
+| R6 | Results and stage records of a transient run | Fields at requested times, inline, at most a stated number of them; one `Convergence` per time step | Adaptive time stepping that keeps a stated accuracy with fewer steps |
+
 ## Open decisions
 
 | Decision | Options | Blocks |
@@ -708,25 +791,10 @@ licensed. AMD, CAMD and COLAMD are BSD-3-licensed.
 | Reference rule for flows without a closed form | MMS or exact Navier-Stokes solutions as the reference, with published benchmarks as secondary checks. This requires an amendment to AGENTS.md. | RANS, natural convection, Phase 5 MMS |
 | Complex results | Real and imaginary parts, or magnitude and phase; a complex sparse solve, or a real 2×2 block form | Harmonic response, acoustics, eddy current, rotordynamics, full-wave EM |
 | Top-level documents | Study and project documents with their own schema versions that reference models by digest | Phase 3, the project graph of priority 7 |
-| Large fields and series | Inline JSON only; or a binary side file written by the surfaces and referenced by digest | Transient heat transfer (priority 3, with [R6](#decisions-needed-for-release-010)), and with it release 0.1.0; Phase 2 series, large models |
+| Large fields and series | Inline JSON only; or a binary side file written by the surfaces and referenced by digest | Long transient histories beyond the requested times of [R6](#decisions-for-release-010); Phase 2 series, large models |
 | Schema version 2 | Keep one kind per case; or a generic case structure with a migration path | Breadth beyond additive kinds, the [coupling layer](#general-purpose-coupling) of priority 7 |
 | Automatic meshing | An in-repository pure-Rust mesher with exact predicates; or external meshers only | Meshing, remeshing |
 | Machine-readable schema and capability listing | Generate the JSON Schema from the Rust types with a derive crate (a new dependency, recorded in provenance.md); or write it by hand and test it against the types and the reference models. Version the capability listing as its own document, or as part of the result schema. | [Priority 4](#4-api-usability-and-integration), items 1 and 2 |
-
-### Decisions needed for release 0.1.0
-
-The ten release capabilities raise these decisions. Each needs a maintainer's approval
-before the work it blocks starts. The recommendation is a proposal, not a decision, and
-the last columns name where a choice conflicts with an earlier rule or decision.
-
-| ID | Decision | Options | Recommendation | Conflict or risk | Blocks |
-| --- | --- | --- | --- | --- | --- |
-| R1 | Element order of the three-dimensional structural capabilities | Linear tetrahedra only, with measured errors and the stated limits in bending and near incompressibility; or quadratic tetrahedra as an opt-in element order before the release | Linear tetrahedra as the release minimum, which is the requested scope; quadratic tetrahedra before the release only if they are ready, without holding it back | Quadratic tetrahedra as a release gate would bring an item of Phase 1 forward and enlarge priority 3 | Linear elastic deformation, stress and strain analysis, thermal expansion and modal analysis, only if quadratic tetrahedra are required |
-| R2 | The balance of an eigen stage | Per mode, kinetic against strain energy, `ω² φᵀMφ/2 − φᵀKφ/2 = 0`, as signed terms; the sum of the effective masses against the total mass, which closes only with every mode; or an amendment of AGENTS.md for eigen stages | The per-mode energy balance, with the effective-mass sum reported as a ratio that is not called a balance | AGENTS.md requires every solver to report the conservation balances of what it solved, and an eigen solve conserves no flow; an amendment would need a change of its own | Modal analysis |
-| R3 | Method and home of two-dimensional laminar flow | Taylor-Hood finite elements in `caekit-fluids` on `caekit-fem`; or a two-dimensional version of the finite-volume core of Phase 5. Prescribed velocities as a uniform value per boundary, as nodal values, or both | Taylor-Hood in `caekit-fluids`, with uniform and nodal-value velocities; the finite-volume core stays the method of Phase 5 for three dimensions and RANS | Two flow discretizations would coexist. The exact Kovasznay reference on a bounded domain needs nodal-value velocities, a new form of condition. The Newton driver moves from Phase 4 to priority 1 | Laminar flow |
-| R4 | The laminar limit of pressure drop analysis | Keep stating the limit and reporting the Reynolds number; add an optional Reynolds limit, absent by default, beyond which the run stops; or add turbulent pressure drop from friction-factor correlations | Keep the stated limit, and add the optional Reynolds limit to the pipe and the channel | `laminar_channel` does not check that the flow is laminar, and making it reject a high Reynolds number would change the meaning of existing documents, which schema version 1 forbids. Correlations are empirical: they have no reference derived independently of the solver and would need an amendment of AGENTS.md | Pressure drop analysis, if correlations are wanted |
-| R5 | The scope of conjugate heat transfer | Today's `cooling_channel`, with a supplied film coefficient; a film coefficient computed from the fully developed laminar Nusselt number of the channel; or a resolved two-dimensional conjugate solve on the laminar flow of priority 3 | Today's `cooling_channel`; the resolved solve stays in Phase 5 | A resolved solve would make this capability depend on laminar flow, the last and largest item of priority 3, and would need an energy equation with advection in the fluid | Conjugate heat transfer |
-| R6 | Results and stage records of a transient run | Fields at a list of requested times as inline JSON, or a series under the open decision on large fields and series; one `Convergence` per time step, or one summary stage that keeps the largest recomputed residual and its step | Fields at requested times inline, with a stated limit on their number; one `Convergence` per time step | One stage per step makes a report grow with the number of steps; long histories stay with the open decision on large fields and series | Transient heat transfer |
 
 ## Out of scope
 
@@ -799,7 +867,7 @@ How to read the columns:
 | MAPDL input deck, Workbench project | One file defines mesh, materials, loads and settings | Versioned JSON model, `deny_unknown_fields` | Fits | Today |
 | Model and mesh checks | Checks before the solve | `check`: validation errors with a JSON path, parser errors that name the unknown key or type ([errors](model.md#errors)), mesh metrics | Fits | Today |
 | Mechanical linear static | `K u = f`, reactions, stress | Linear (4-node) tetrahedra, axial bar, signed balances | Fits | Today |
-| Element library (SOLID186/187, BEAM188, SHELL181) | Quadratic solids, hexahedra, beams, shells | Linear tetrahedra and line elements | Fits | Priority 1 (quadratic triangles), Phase 1 (hexahedra, quadratic tetrahedra unless [R1](#decisions-needed-for-release-010)), Phase 2 (beams, shells) |
+| Element library (SOLID186/187, BEAM188, SHELL181) | Quadratic solids, hexahedra, beams, shells | Linear tetrahedra and line elements | Fits | Priority 1 (quadratic triangles and tetrahedra), Phase 1 (hexahedra), Phase 2 (beams, shells) |
 | Composites (ACP) | Layered shells, failure criteria | None | Fits | Phase 4 |
 | Sparse direct, PCG, Lanczos | Direct, iterative and eigen solvers | Jacobi-preconditioned CG (SPD only) | Fits (in-house direct solver, [decided](#decisions-taken)) | Priority 1 (direct, eigen), Phase 1 (Krylov with ILU) |
 | Modal, buckling, harmonic, response spectrum | Eigenproblems, frequency response, mode combination | None | Fits (modal); needs decision: complex results (harmonic) | Priority 3 (structural modal), Phase 2 |
@@ -818,7 +886,7 @@ How to read the columns:
 | Surface-to-surface radiation | View factors, radiosity, `T^4` | None | Fits | Phase 4 |
 | DO and Monte Carlo radiation | Discrete ordinates, ray sampling | None | Needs decision: random numbers (Monte Carlo) | Later |
 | Fluent, CFX (laminar, RANS) | Unstructured FV, pressure-velocity coupling | 1D fully developed channel | Fits (2D laminar, exact references); needs decision: flow reference rule (RANS, flows without a closed form) | Priority 3 (2D laminar, pipe), Phase 5 |
-| Icepak (electronics cooling) | 3D conjugate heat transfer | 1D wall-coolant coupling (`cooling_channel`) | Fits | Today (1D), Phase 5 (3D, or earlier by [R5](#decisions-needed-for-release-010)) |
+| Icepak (electronics cooling) | 3D conjugate heat transfer | 1D wall-coolant coupling (`cooling_channel`) | Fits | Today (1D), Phase 5 (3D), Priority 7 (selection between 1D, 2D and 3D) |
 | LES, scale-resolving flow | Chaotic transient | None | Needs decision: chaotic-run agreement | Later |
 | Compressible, VOF, species transport | Riemann fluxes, interface capturing, reactions | None | Fits | Phase 6 |
 | DPM | Lagrangian particles with stochastic dispersion | None | Needs decision: random numbers | Later |

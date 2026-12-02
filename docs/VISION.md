@@ -46,6 +46,11 @@ What each of them can solve today is bounded by [the implemented capabilities](C
 - **A result is a claim with evidence.** Every report carries the recomputed residual of
   each numerical stage and signed conservation balances. A run that does not converge
   returns its traces and no fields, so there is nothing to misread.
+- **The required accuracy at the least cost.** Among methods that reach the required
+  accuracy, CAEKit aims for the one with the least execution time and memory. Benchmarks
+  at equivalent accuracy decide between methods, a model can select a method itself
+  wherever there is a choice, and automatic selection is planned later
+  ([roadmap](ROADMAP.md#required-accuracy-at-minimum-cost)).
 - **Refuse honestly.** Invalid input is an error: a value that fails validation names its
   JSON path, and a structural error names what the JSON parser found
   ([errors](model.md#errors)). The library never guesses what a model meant.
