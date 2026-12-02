@@ -38,8 +38,9 @@ against the code. Link to them; do not copy them here.
 - Work is organised around engineering problems. Describe a capability by the problem it
   solves first and by its physics second, without tying it to one industry or product.
 - Never advertise what is not implemented and verified. README.md, docs/CAPABILITIES.md,
-  llms.txt, package descriptions and examples describe only implemented capabilities;
-  anything else is labelled planned and links to the roadmap.
+  llms.txt, package descriptions and examples present a capability with its status from
+  docs/CAPABILITIES.md, which defines the statuses: Implemented, Experimental (available,
+  with a named gap in its verification) or Planned (linked to the roadmap).
 - A capability becomes Implemented only when it meets the
   [acceptance criteria](docs/ROADMAP.md#acceptance-criteria-for-a-capability) of the
   roadmap. Its entry in docs/CAPABILITIES.md names its supported and its unsupported
@@ -106,7 +107,7 @@ same change, not later.
 | --- | --- |
 | A physics kind, new or existing | `docs/physics/<kind>.md` (assumptions, equations, discretization, analytical reference, measured errors, commands), `examples/<kind>.json`, `crates/caekit/tests/<kind>.rs`, the CLI test, `scripts/verify-reference-cases.mjs`, `crates/caekit/tests/model_identity.rs`, the physics tables in `README.md` and `crates/caekit/README.md`, its entry in `docs/CAPABILITIES.md`, `llms.txt`, `docs/provenance.md`, `CHANGELOG.md` |
 | What a capability supports, does not support or has verified | `docs/CAPABILITIES.md` and the physics page |
-| The product scope, the priorities or the description of CAEKit | `docs/VISION.md`, `docs/ROADMAP.md`, the introduction of `README.md`, `llms.txt`, and the descriptions in `Cargo.toml`, `crates/caekit-py/pyproject.toml` and `crates/caekit-wasm/build.mjs` |
+| The product scope, the priorities or the description of CAEKit | `docs/VISION.md`, `docs/ROADMAP.md`, the introduction of `README.md`, `llms.txt`, the opening paragraphs of the four package READMEs, and the descriptions in `crates/caekit/Cargo.toml`, `crates/caekit-py/pyproject.toml` and `crates/caekit-wasm/build.mjs` |
 | A worked example | `docs/examples.md`, where it is executed; the example table in `README.md` |
 | The model or result document, an output, a stage or a balance | `docs/model.md`, the rustdoc of the type, the TypeScript declarations in `crates/caekit-wasm/src/lib.rs`, `CHANGELOG.md` |
 | A crate, or the direction of a dependency | `docs/ARCHITECTURE.md`, the workspace table in `README.md`, the crate's `README.md`, the channel table in `docs/RELEASING.md` |

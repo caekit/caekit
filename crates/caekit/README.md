@@ -75,7 +75,7 @@ convergence traces and withholds the physical fields and balances.
 | [`axial_bar`](https://github.com/caekit/caekit/blob/master/docs/physics/axial-bar.md) | Static small-strain axial deformation of a uniform bar |
 | [`laminar_channel`](https://github.com/caekit/caekit/blob/master/docs/physics/laminar-channel.md) | Steady, fully developed laminar flow between parallel plates |
 | [`cooling_channel`](https://github.com/caekit/caekit/blob/master/docs/physics/cooling-channel.md) | Laminar coolant heated through a conductive wall |
-| [`elastic_solid`](https://github.com/caekit/caekit/blob/master/docs/physics/elastic-solid.md) | Three-dimensional isotropic linear elasticity on tetrahedra |
+| [`elastic_solid`](https://github.com/caekit/caekit/blob/master/docs/physics/elastic-solid.md) | Three-dimensional isotropic linear elasticity on tetrahedra (experimental: its error in bending is not measured yet) |
 | [`heat_conduction`](https://github.com/caekit/caekit/blob/master/docs/physics/heat-conduction.md) | Steady isotropic heat conduction in a tetrahedral solid |
 | [`multimaterial_heat_conduction`](https://github.com/caekit/caekit/blob/master/docs/physics/multimaterial-heat-conduction.md) | Steady conduction through volume regions in ideal contact |
 | [`thermoelastic_solid`](https://github.com/caekit/caekit/blob/master/docs/physics/thermoelastic-solid.md) | Heat conduction followed by thermal-expansion elasticity |

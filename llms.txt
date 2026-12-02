@@ -2,13 +2,13 @@
 
 > CAEKit is an open-source engineering simulation library in Rust, usable from Rust, the command line, Python and JavaScript (WebAssembly in Node.js and browsers). A model is a versioned JSON document in SI units. CAEKit validates it, solves it with verified solvers and returns a JSON run report with the requested quantities and their units, the recomputed residual of every numerical stage and signed conservation balances. MIT or Apache-2.0. Pre-release: version 0.1.0 is not published yet.
 
-Use CAEKit only for the problems listed under Physics kinds; anything else is rejected with an error. All solvers are steady or static and linear, on meshes supplied in the model. `check` validates a model without solving; `solve` returns a report. Invalid input is an error naming the JSON path of the field. A run that stops without convergence returns `stop_reason` other than `converged`, keeps its convergence traces and withholds all physical fields and balances. Never invent fields: unknown fields, physics kinds and output names are errors.
+Use CAEKit only for the problems listed under Physics kinds. A physics kind, field, condition or output that does not exist is rejected with an error, but a model outside the assumptions of a kind (for example turbulent flow in `laminar_channel`) is solved without warning: read the supported and unsupported conditions in Capabilities before using a result. All solvers are steady or static and linear, on meshes supplied in the model. `check` validates a model without solving; `solve` returns a report. A value that fails validation is an error naming its JSON path; a structural error (unknown or missing field, wrong type) gives its line and column. A run that stops without convergence returns `stop_reason` other than `converged`, keeps its convergence traces and withholds all physical fields and balances. Never invent fields: unknown fields, physics kinds and output names are errors.
 
 ## Start here
 
 - [README](https://raw.githubusercontent.com/caekit/caekit/master/README.md): what CAEKit is, installation, a first run in every language
 - [Capabilities](https://raw.githubusercontent.com/caekit/caekit/master/docs/CAPABILITIES.md): engineering problems solved today with inputs, outputs, supported and unsupported conditions and verification evidence; planned capabilities
-- [Worked examples](https://raw.githubusercontent.com/caekit/caekit/master/docs/examples.md): executed examples in Rust, Python, JavaScript and the shell, each checked against a closed-form value
+- [Worked examples](https://raw.githubusercontent.com/caekit/caekit/master/docs/examples.md): examples in Rust, Python and JavaScript, each checked against a closed-form value and executed by the tests, and a shell batch script
 - [Model and result documents](https://raw.githubusercontent.com/caekit/caekit/master/docs/model.md): document fields, every output with its unit and sign, numerical stages, exit codes
 
 ## Physics kinds
@@ -16,14 +16,14 @@ Use CAEKit only for the problems listed under Physics kinds; anything else is re
 - [axial_bar](https://raw.githubusercontent.com/caekit/caekit/master/docs/physics/axial-bar.md): static axial extension, stress and reaction of a uniform bar; model `examples/axial_bar.json`
 - [laminar_channel](https://raw.githubusercontent.com/caekit/caekit/master/docs/physics/laminar-channel.md): steady, fully developed laminar flow between parallel plates; model `examples/laminar_channel.json`
 - [cooling_channel](https://raw.githubusercontent.com/caekit/caekit/master/docs/physics/cooling-channel.md): coolant heated through a conductive wall, coupled across nonmatching meshes; model `examples/cooling_channel.json`
-- [elastic_solid](https://raw.githubusercontent.com/caekit/caekit/master/docs/physics/elastic-solid.md): 3D isotropic linear elasticity on linear tetrahedra; model `examples/elastic_solid.json`
+- [elastic_solid](https://raw.githubusercontent.com/caekit/caekit/master/docs/physics/elastic-solid.md): 3D isotropic linear elasticity on linear tetrahedra; experimental, because its discretization error in bending is not measured yet; model `examples/elastic_solid.json`
 - [heat_conduction](https://raw.githubusercontent.com/caekit/caekit/master/docs/physics/heat-conduction.md): steady heat conduction in one material with temperature, flux, convection and insulation; model `examples/heat_conduction.json`
 - [multimaterial_heat_conduction](https://raw.githubusercontent.com/caekit/caekit/master/docs/physics/multimaterial-heat-conduction.md): steady conduction through volume regions in ideal contact, with interface heat rates; model `examples/multimaterial_heat_conduction.json`
 - [thermoelastic_solid](https://raw.githubusercontent.com/caekit/caekit/master/docs/physics/thermoelastic-solid.md): heat conduction followed by thermal-expansion elasticity on one mesh; model `examples/thermoelastic_solid.json`
 
 ## Packages
 
-- [Python package](https://raw.githubusercontent.com/caekit/caekit/master/docs/python.md): `caekit.check` and `caekit.solve` for dicts, JSON text, bytes and paths; `InvalidModelError`, `CalculationError`
+- [Python package](https://raw.githubusercontent.com/caekit/caekit/master/docs/python.md): `caekit.check` and `caekit.solve` for dicts, JSON text (a `str` is parsed as JSON, never opened as a file), bytes and `pathlib.Path` objects; `InvalidModelError`, `CalculationError`
 - [WebAssembly package](https://raw.githubusercontent.com/caekit/caekit/master/docs/wasm.md): `check`, `solve` and `version` from `caekit-wasm` with TypeScript declarations; errors with `name === "CaekitError"` and a `kind`
 - [Command-line tool](https://raw.githubusercontent.com/caekit/caekit/master/crates/caekit-cli/README.md): `caekit check` and `caekit run`, exit codes 0, 1 and 2
 - [Rust crate](https://raw.githubusercontent.com/caekit/caekit/master/crates/caekit/README.md): `Model::from_json`, `Model::validate`, `caekit::solve`, `RunReport`

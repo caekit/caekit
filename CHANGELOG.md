@@ -43,12 +43,15 @@ version 1 of the model document keeps its meaning across all of them.
 - Documentation for evaluating and adopting CAEKit: `docs/VISION.md` (mission, users,
   scope and non-goals), `docs/CAPABILITIES.md` (the engineering problems solved today with
   their inputs, outputs, supported and unsupported conditions and verification evidence,
-  and what is planned), `docs/examples.md` (worked examples in Rust, Python, JavaScript
-  and the shell, each checked against a closed-form value and executed by the tests) and
+  and what is planned; `elastic_solid` is listed as experimental until its error in
+  bending is measured), `docs/examples.md` (worked examples in Rust, Python and
+  JavaScript, each checked against a closed-form value and executed by the tests, and a
+  shell batch script whose exit codes the command-line tests cover) and
   `llms.txt`, an index of the documentation for AI tools.
-- `scripts/check-docs.mjs` fails when a physics kind lacks a status row in
-  `docs/CAPABILITIES.md` or an entry in `llms.txt`, when `docs/CAPABILITIES.md` lists a
-  kind that does not exist, or when a link in `llms.txt` names a missing file.
+- `scripts/check-docs.mjs` fails when a physics kind lacks a status row or a section that
+  links its physics page in `docs/CAPABILITIES.md`, or an entry in `llms.txt` that links
+  its physics page; when either file names a kind that does not exist; and when a link of
+  `llms.txt` names a missing file or heading.
 
 ### Changed
 

@@ -1,15 +1,16 @@
 # Worked examples
 
 These examples solve engineering questions with the capabilities CAEKit has today, either
-directly or embedded in an application. Each one checks its result against an independent
-closed-form value, so it also shows how to tell a trustworthy result from an untrustworthy
-one. [What CAEKit solves today](CAPABILITIES.md)
+directly or embedded in an application. The Rust, Python and JavaScript examples check
+their result against an independent closed-form value, so they also show how to tell a
+trustworthy result from an untrustworthy one; the shell example shows how to act on exit
+codes. [What CAEKit solves today](CAPABILITIES.md)
 
 | Example | Surface | Shows |
 | --- | --- | --- |
 | [Size a tie rod for an extension limit](#size-a-tie-rod-for-an-extension-limit) | Rust | Embedding the solver behind a typed function of an application |
 | [Heat loss through a wall with surface convection](#heat-loss-through-a-wall-with-surface-convection) | Python | A parameter study built on a saved model |
-| [A pressure-loss service for a narrow channel](#a-pressure-loss-service-for-a-narrow-channel) | JavaScript | A request handler for Node.js or a browser that never throws at its caller |
+| [A pressure-loss service for a narrow channel](#a-pressure-loss-service-for-a-narrow-channel) | JavaScript | A request handler for Node.js or a browser that returns a refusal instead of throwing a CAEKit error |
 | [Batch runs from the command line](#batch-runs-from-the-command-line) | CLI | Exit codes in a shell script |
 
 The examples run from the repository root and are executed by the test suite: the Rust
@@ -21,9 +22,10 @@ codes it relies on. [Python](python.md) · [WebAssembly](wasm.md) · [Model and 
 ## The pattern every integration follows
 
 1. **Build or load a model document.** It is plain JSON with SI units in every key name.
-2. **Validate.** `check` and `solve` reject an invalid model with an error that names the
-   JSON path of the field and the requirement it violates. Show that message to the person
-   or program that wrote the model.
+2. **Validate.** `check` and `solve` reject an invalid model with an error. A value that
+   fails validation is named by its JSON path and the requirement it violates; a
+   structural error, such as an unknown field or a wrong type, is located by line and
+   column. Show that message to the person or program that wrote the model.
 3. **Solve and read `stop_reason`.** A run that stops without convergence is returned, not
    raised. It keeps the convergence traces and withholds every physical field and balance,
    so there is nothing to misread.
@@ -55,7 +57,7 @@ use caekit::{Model, Output, Quantity, StopReason, solve};
 /// Why the application could not compute an extension.
 #[derive(Debug)]
 enum SizingError {
-    /// The model was rejected; the message names the JSON path of the field.
+    /// The model was rejected; the message locates the problem in the document.
     Invalid(caekit::Error),
     /// The solver stopped without convergence, so the report carries no fields.
     NotConverged(StopReason),
@@ -130,7 +132,7 @@ fn main() -> Result<(), SizingError> {
     }
     assert_eq!(chosen_mm2, Some(200.0));
 
-    // Invalid input never reaches the solver: the error names the field.
+    // A value that fails validation never reaches the solver: the error names its path.
     match bar_extension(length_m, -1e-4, modulus_pa, force_n) {
         Err(SizingError::Invalid(caekit::Error::InvalidModel { path, .. })) => {
             assert_eq!(path, "physics.geometry.cross_section_area_m2");
@@ -193,7 +195,7 @@ def require_trustworthy(report):
         assert abs(balance["imbalance"]) <= 1e-9 * scale, balance["name"]
 
 
-print("h [W/(m^2 K)]   heat rate [W]   series resistance [W]")
+print("h [W/(m^2 K)]   heat rate [W]   closed-form rate [W]")
 for film in (10.0, 100.0, 1000.0):
     report = caekit.solve(with_convection(film))
     require_trustworthy(report)
@@ -203,7 +205,7 @@ for film in (10.0, 100.0, 1000.0):
     expected = (400.0 - 300.0) / (length_m / (conductivity_w_m_k * area_m2) + 1.0 / (film * area_m2))
     assert abs(entering - expected) <= 1e-9 * expected
     assert abs(heat["values"]["x1"] + entering) <= 1e-9 * entering  # and leaves through x1
-    print(f"{film:13.0f}   {entering:13.4f}   {expected:21.4f}")
+    print(f"{film:13.0f}   {entering:13.4f}   {expected:20.4f}")
 
 # Validation rejects a physically impossible input before any solve and names the field.
 try:
@@ -220,8 +222,9 @@ else:
 **Problem.** A web page or a Node.js service answers "what pressure does it take to push
 this flow through a gap of this height?" for a 2 m long, 0.1 m wide parallel-plate channel
 carrying a liquid of 1,000 kg/m³ and 1 mPa·s, the synthetic fluid of the saved model
-`examples/laminar_channel.json`. The handler returns a result object instead of throwing,
-so its caller can show the reason for a refusal.
+`examples/laminar_channel.json`. The handler turns every CAEKit error into a result object
+instead of throwing it, so its caller can show the reason for a refusal; other exceptions,
+which would be bugs, still propagate.
 
 **Independent check.** Fully developed laminar flow between parallel plates gives
 `Δp = 12 μ L Q/(W H³)`, and the Reynolds number based on the hydraulic diameter `2H` is
@@ -243,8 +246,9 @@ function channelPressureLoss({ gapM, flowM3s, cells = 64 }) {
   const model = structuredClone(template);
   model.name = `Channel of ${gapM} m at ${flowM3s} m^3/s`;
   model.physics.geometry.gap_m = gapM;
-  // Uniform cells across the gap; i * gap / cells ends exactly at the gap.
-  model.physics.mesh.vertices_m = Array.from({ length: cells + 1 }, (_, i) => (i * gapM) / cells);
+  // Uniform cells across the gap. The validator requires the last vertex to equal gap_m
+  // exactly, which (cells * gapM) / cells does not guarantee, so it is set explicitly.
+  model.physics.mesh.vertices_m = Array.from({ length: cells + 1 }, (_, i) => (i === cells ? gapM : (i * gapM) / cells));
   model.physics.drive.rate_m3_s = flowM3s;
   model.outputs = ["pressure_loss", "channel_reynolds"];
 
@@ -272,6 +276,7 @@ for (const gap of [0.01, 0.0075, 0.005]) {
   const poiseuille = (12 * viscosity * length * flow) / (width * gap ** 3);
   // Second order: 4.88e-4 was measured with 64 cells, so 1e-3 still catches a lost order.
   console.assert(Math.abs(result.pressureLossPa - poiseuille) <= 1e-3 * poiseuille, gap);
+  // Re follows from the inputs alone, with no discretization error; 1e-9 covers rounding.
   console.assert(Math.abs(result.reynolds - (2 * density * flow) / (viscosity * width)) <= 1e-9 * result.reynolds);
   console.log(`gap ${gap * 1e3} mm: ${result.pressureLossPa.toFixed(3)} Pa (Poiseuille ${poiseuille.toFixed(3)} Pa), Re ${result.reynolds.toFixed(0)}`);
 }

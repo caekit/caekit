@@ -68,21 +68,22 @@ and this page relaxes none of them. These rules shape the order of the plan most
 
 A capability becomes Implemented in [CAPABILITIES.md](CAPABILITIES.md) only when it meets
 every criterion below, in addition to the item-specific references that its roadmap entry
-names. The criteria collect the rules of [AGENTS.md](../AGENTS.md); where they differ,
+names. The criteria collect the rules of [AGENTS.md](../AGENTS.md) and the decided
+[priorities](#priorities) of this page, which add the performance criterion; where they differ,
 AGENTS.md is authoritative and this table is corrected.
 
 | Area | Criterion |
 | --- | --- |
 | Accuracy | It meets an analytical reference derived independently of the solver, with a tolerance whose reason is stated where it is set. Where the discretization has an error, a refinement study measures the expected order. |
 | Verification | Each stage reports its threshold and the recomputed true residual; signed balances close; an unconverged run withholds fields and balances; native and WASI builds agree to a relative 1e-10 on its reference model; the digest of that model is frozen in `crates/caekit/tests/model_identity.rs`. |
-| Performance | Its reference model, and a refined benchmark model once those exist, are measured with `caekit-bench` and recorded in [benchmarks.md](benchmarks.md). Its reference model fits the wasm32 address space, or the capability is documented as native-only. |
-| Usability | Inputs are named engineering quantities with SI unit suffixes; every rejected input names its JSON path and the violated requirement; earlier documents keep their meaning; it works from Rust, the command line, Python and WebAssembly without code specific to a surface. |
+| Performance | Its reference model, and a refined benchmark model once those exist, are measured with `caekit-bench` and recorded in [benchmarks.md](benchmarks.md). Its reference model fits the wasm32 address space; larger benchmark models may run native only. |
+| Usability | Inputs are named engineering quantities with SI unit suffixes; every value that fails validation names its JSON path and the violated requirement; earlier documents keep their meaning; it works from Rust, the command line, Python and WebAssembly without code specific to a surface. |
 | Documentation | Its physics page (assumptions, equations, discretization, reference, measured errors, commands), its entry in [CAPABILITIES.md](CAPABILITIES.md) with supported and unsupported conditions, its outputs and stages in [model.md](model.md), the README, [llms.txt](../llms.txt), [provenance.md](provenance.md) and the changelog. |
 | Testing | `crates/caekit/tests/<kind>.rs` with the reference, the refinement study and rejected inputs; the command-line reference case; the native and WASI comparison in `scripts/verify-reference-cases.mjs`; the Python and WebAssembly package tests, which solve every saved model. |
 
 ## 1. Mature and verify existing capabilities
 
-The seven implemented capabilities are listed in [CAPABILITIES.md](CAPABILITIES.md). In
+The capabilities that exist today are listed in [CAPABILITIES.md](CAPABILITIES.md). In
 order:
 
 1. **A core conformance suite**, written before the solver it tests: every solver returns
@@ -117,8 +118,8 @@ order:
   - Each direct-solver stage has a recorded benchmark before the next stage starts.
   - Direct stages report a threshold, stop reasons (pivot breakdown) and the recomputed
     residual ‖b − Ax‖, all defined in [model.md](model.md).
-  - The elastic refinement study meets its measured order, and CAPABILITIES.md drops the
-    gap.
+  - The elastic refinement study meets its measured order, and CAPABILITIES.md lists
+    `elastic_solid` as Implemented without the gap.
 
 ## 2. Usability, public APIs and integration
 
@@ -167,16 +168,18 @@ order:
 
 ## 4. Practical engineering and integration examples
 
-1. **Worked examples** of direct use and of embedding, one per surface, each checked
-   against a closed-form value: [examples.md](examples.md). Done in this form; extend it
-   as capabilities arrive.
+1. **Worked examples** of direct use and of embedding, one per surface:
+   [examples.md](examples.md). The Rust, Python and JavaScript examples check their result
+   against a closed-form value; the shell example shows exit-code handling. Done in this
+   form; extend it as capabilities arrive.
 2. **One worked example per implemented capability**, starting with those that have none
    ([CAPABILITIES.md](CAPABILITIES.md) lists them).
 3. **A browser example** with a test that runs it, once the documentation tests can run
    `html` blocks.
 
-- **Exit criteria:** every example runs in CI from the page that shows it, and states the
-  independent check of its result.
+- **Exit criteria:** every Rust, Python and JavaScript example runs in CI from the page
+  that shows it and states the independent check of its result; a shell example relies
+  only on behaviour that the command-line tests cover.
 
 ## 5. Expand engineering capabilities incrementally
 
@@ -301,7 +304,7 @@ This phase can run alongside Phase 2.
   - RANS.
   - Nedelec elements, 3D magnetostatics and eddy current.
 - **Prerequisites:**
-  - Nonsymmetric solvers from Phase 1, LDLᵀ from priority 1 and the quadratic elements of
+  - LDLᵀ and LU from priority 1; GMRES or BiCGStab and the quadratic elements of
     Phase 1.
   - The Phase 2 time integrator.
   - The Phase 4 Newton driver.
@@ -394,14 +397,13 @@ priority 5. In order:
 Not a current priority. A graphical interface could make CAEKit usable without writing a
 document by hand. When it is considered:
 
-- It is a consumer of the published packages, for example of the WebAssembly package in a
-  browser. It contains no physics or numerics and never becomes a dependency of the
-  library crates.
+- It is a separate project, not part of this repository, built on the published packages,
+  for example on the WebAssembly package in a browser. It contains no physics or numerics
+  and never becomes a dependency of the library crates.
 - It writes model documents and reads reports, so a run from the interface gives the same
   report as the same document from any other surface.
 - **Prerequisites:** the schema and capability discovery of priority 2, VTU export or an
-  equivalent result view, and the published packages of priority 3; the open decision on
-  where an interface lives.
+  equivalent result view, and the published packages of priority 3.
 
 ## Decisions taken
 
@@ -439,15 +441,14 @@ licensed. AMD, CAMD and COLAMD are BSD-3-licensed.
 | Schema version 2 | Keep one kind per case; or a generic case structure with a migration path | Breadth beyond additive kinds, the coupling layer of priority 6 |
 | Automatic meshing | An in-repository pure-Rust mesher with exact predicates; or external meshers only | Meshing, remeshing |
 | Machine-readable schema and capability listing | Generate the JSON Schema from the Rust types with a derive crate (a new dependency, recorded in provenance.md); or write it by hand and test it against the types and the reference models. Version the capability listing as its own document, or as part of the result schema. | Priority 2, items 1 and 2 |
-| Where a graphical interface lives | A separate repository built on the published packages; or a surface crate in this workspace | Priority 8 |
 
 ## Out of scope
 
 - **Never:**
-  - A CAD kernel or geometry repair. VTU export (priority 2) serves external viewers such
-    as ParaView.
-  - A graphical pre- and post-processor inside the library crates. An interface is a
-    separate consumer ([priority 8](#8-optional-graphical-interfaces)).
+  - A CAD kernel, geometry repair, or a GUI pre- and post-processor in this repository.
+    VTU export (priority 2) serves external viewers such as ParaView. A GUI could be a
+    separate project built on the published packages
+    ([priority 8](#8-optional-graphical-interfaces)).
   - A licence manager or feature gating, a cloud job service, or an SPDM (simulation process
     and data management) server. Reports stay content-addressed so that external tools can
     index them.
@@ -510,7 +511,7 @@ How to read the columns:
 | Ansys area | Ansys logic | CAEKit today | Fit | Horizon |
 | --- | --- | --- | --- | --- |
 | MAPDL input deck, Workbench project | One file defines mesh, materials, loads and settings | Versioned JSON model, `deny_unknown_fields` | Fits | Today |
-| Model and mesh checks | Checks before the solve | `check`: errors with a JSON path, mesh metrics | Fits | Today |
+| Model and mesh checks | Checks before the solve | `check`: validation errors with a JSON path, parse errors with line and column, mesh metrics | Fits | Today |
 | Mechanical linear static | `K u = f`, reactions, stress | Linear (4-node) tetrahedra, axial bar, signed balances | Fits | Today |
 | Element library (SOLID186/187, BEAM188, SHELL181) | Quadratic solids, hexahedra, beams, shells | Linear tetrahedra and line elements | Fits | Phase 1, Phase 2 |
 | Composites (ACP) | Layered shells, failure criteria | None | Fits | Phase 4 |
@@ -557,7 +558,7 @@ How to read the columns:
 | HPC (SMP, DMP, GPU) | Threads, MPI, GPU kernels | One thread, binary64 | Needs decision: threads, MPI, GPU | Priority 7 |
 | Granta materials | Curated property library | Constant properties with `MaterialSource` | Fits (cited data only) | Phase 4 (cited tables) |
 | Verification Manual | Benchmark cases per release | Analytical reference per kind; native against WASI comparison | Fits | Today |
-| Workbench GUI | Interactive pre- and post-processing | None; documents, packages and the command-line tool | Fits as a separate consumer | Priority 8 |
+| Workbench GUI | Interactive pre- and post-processing | None; documents, packages and the command-line tool | Fits as a separate project, never in this repository | Priority 8 |
 
 Not planned, and open to a roadmap proposal: SIwave (PCB SI/PI), Sherlock (electronics
 reliability), Forte (engine combustion), Motor-CAD (electric machines), AQWA
@@ -581,7 +582,7 @@ The rows of the map whose horizon is Today are similar as well.
 | Scale | Threads, MPI and GPU in the solver | The serial binary64 reference path defines the result. An accelerated backend lives outside the library crates and is checked against that path ([open decision](#open-decisions)). |
 | Memory | Native address space | wasm32 can address at most 4 GiB. Reference models stay sized for wasm32, the WebAssembly path keeps an iterative solver, and large-model cases run native only. |
 | Unconverged runs | Workflows can display intermediate results | Traces only. Fields and balances are withheld. |
-| Input problems | A mix of warnings and errors | Every input problem is an error with a JSON path. |
+| Input problems | A mix of warnings and errors | Every input problem is an error: a JSON path for a value that fails validation, a line and column for a structural error. |
 | Stochastic methods | Monte Carlo and random sampling | No random numbers today ([open decision](#open-decisions)). |
 | Geometry | CAD and meshing in the product | Meshes are supplied in JSON today. Priority 2 adds mesh import. There is no geometry kernel. |
 | Evolution | Defaults may change between releases | Additive kinds and optional fields under schema version 1. The meaning and digest of existing documents never change. |

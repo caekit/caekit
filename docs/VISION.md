@@ -30,7 +30,7 @@ every result carries the evidence for it.
 | User | What CAEKit offers them |
 | --- | --- |
 | Engineers and analysts | Quick, checked computations with stated assumptions, and an independent solver for cross-checking another tool's result |
-| Researchers | Reproducible numerical experiments: a report identifies its model by digest and is the same on every supported platform |
+| Researchers | Reproducible numerical experiments: a report identifies its model by digest, and the tested native and WASI builds agree on its results to a relative 1e-10 |
 | Software developers | Engineering computation as a dependency, with plain-data inputs and outputs, in Rust, Python and JavaScript |
 | Students and educators | Readable equations, discretizations and analytical references for every capability, and a WebAssembly package that lets a web page run them in the browser of the person reading it |
 | Industrial teams | In-house tools on a permissively licensed library, with no licence server and an auditable record of every run |
@@ -46,8 +46,9 @@ What each of them can solve today is bounded by [the implemented capabilities](C
 - **A result is a claim with evidence.** Every report carries the recomputed residual of
   each numerical stage and signed conservation balances. A run that does not converge
   returns its traces and no fields, so there is nothing to misread.
-- **Refuse honestly.** Invalid input is an error that names the JSON path of the field.
-  The library never guesses what a model meant.
+- **Refuse honestly.** Invalid input is an error: a value that fails validation names its
+  JSON path, and a structural error gives its line and column. The library never guesses
+  what a model meant.
 - **Say what is assumed.** Every capability documents its assumptions, its supported and
   unsupported conditions and its measured errors.
 - **Data, not scripts.** A model is a versioned JSON document that any language can write
@@ -56,7 +57,8 @@ What each of them can solve today is bounded by [the implemented capabilities](C
   crates, and couplings between physics are built from them.
 - **Developer-friendly, not developer-only.** A JSON document and one command are enough
   to run a model. The API serves programmers; the documents and the command-line tool serve
-  everyone else, and a graphical interface may serve more people later.
+  everyone else, and a graphical interface built on the packages may serve more people
+  later.
 
 ## General-purpose positioning
 
@@ -72,8 +74,9 @@ What each of them can solve today is bounded by [the implemented capabilities](C
 
 ## Accessibility and ease of integration
 
-- **One way in on every surface.** `check` validates a model and `solve` returns its
-  report, in Rust, on the command line, in Python and in JavaScript.
+- **One way in on every surface.** Validate a model (`check`; `Model::validate` in Rust)
+  and solve it (`solve`; `caekit run` on the command line), in Rust, on the command line,
+  in Python and in JavaScript.
   [Worked examples](examples.md)
 - **Plain data out.** Reports are JSON, Python dicts or JavaScript objects. Every quantity
   carries its unit and the positions of its samples.
@@ -89,7 +92,7 @@ What each of them can solve today is bounded by [the implemented capabilities](C
 
 | Differentiator | In practice | Enforced by |
 | --- | --- | --- |
-| Verified | Every capability meets an analytical reference derived independently of the solver, and a refinement study where the discretization has an error | The physics tests and [AGENTS.md section 2](../AGENTS.md#physics-and-numerics) |
+| Verified | Every implemented capability meets an analytical reference derived independently of the solver, and a refinement study where the discretization has an error; an experimental one names its gap ([CAPABILITIES.md](CAPABILITIES.md#status)) | The physics tests and [AGENTS.md section 2](../AGENTS.md#physics-and-numerics) |
 | Evidence in every report | Recomputed true residuals, stop reasons, signed balances; no fields from a run that did not converge | [model.md](model.md) and the report types |
 | Reproducible | A SHA-256 digest of the typed model; native and WASI builds agree to a relative 1e-10 on every reference model | `crates/caekit/tests/model_identity.rs`, `scripts/verify-reference-cases.mjs` |
 | Embeddable | Pure Rust library crates without I/O, threads or clocks; packages for Python and WebAssembly | [Architecture](ARCHITECTURE.md#rules-of-the-layering) |
@@ -110,8 +113,8 @@ Not goals of the library:
 
 - A CAD kernel or geometry repair, a licence manager, a cloud job service or a simulation
   data-management server. [Out of scope](ROADMAP.md#out-of-scope)
-- A graphical interface inside the library crates. A graphical interface may be built
-  later as a separate consumer of the packages; it is not a current priority.
+- A graphical interface in this repository. One may be built later as a separate project
+  on the published packages; it is not a current priority.
 - Replacing engineering judgement. A verified solver solves its equations correctly; it
   does not show that those equations, the mesh or the material data suit a real part.
   Validation against tests or measurements remains the user's responsibility.

@@ -34,7 +34,7 @@ command line, in Python and, through WebAssembly, in Node.js and in browsers.
 | Extension, stress and reaction of a bar under axial end loads | [`axial_bar`](docs/physics/axial-bar.md) | 0.05 mm extension under 1 kN |
 | Pressure loss and flow of laminar flow between parallel plates | [`laminar_channel`](docs/physics/laminar-channel.md) | 2.4 Pa pressure loss at a Reynolds number of 200 |
 | Coolant heated through a conductive wall, on independent meshes | [`cooling_channel`](docs/physics/cooling-channel.md) | Outlet temperature and heat duty of the continuous thermal circuit |
-| Deformation, stress and reactions of a linear elastic 3D solid | [`elastic_solid`](docs/physics/elastic-solid.md) | 0.1 mm extension, −2 MN reaction and 100 J strain energy |
+| Deformation, stress and reactions of a linear elastic 3D solid (experimental) | [`elastic_solid`](docs/physics/elastic-solid.md) | 0.1 mm extension, −2 MN reaction and 100 J strain energy |
 | Temperature and heat flow in a 3D solid | [`heat_conduction`](docs/physics/heat-conduction.md) | 350 K at the centre, 20,000 W/m² along +x, ±200 W at the ends |
 | Heat flow through several materials in ideal contact | [`multimaterial_heat_conduction`](docs/physics/multimaterial-heat-conduction.md) | 310 K at the interface, 10 W from the hot to the cold layer |
 | Thermal stress in a restrained part | [`thermoelastic_solid`](docs/physics/thermoelastic-solid.md) | −120 MPa axial stress and opposing 12 kN reactions |
@@ -49,14 +49,17 @@ or static and linear; see [Scope and limits](#scope-and-limits).
 
 - **Verified.** Every capability meets an analytical reference derived independently of
   the solver, and a refinement study shows the expected order where the discretization
-  has an error. CI checks them on Linux, macOS, Windows and WASI.
+  has an error. The one exception is named: `elastic_solid` is experimental until its
+  error in bending is measured. CI checks them on Linux, macOS, Windows and WASI.
 - **Evidence with every result.** Each numerical stage reports the residual recomputed
   from the solved system next to its threshold, and every solve reports signed
   conservation balances. A run that does not converge returns its traces and no fields.
 - **Reproducible.** A report names the SHA-256 digest of the typed model. Native and
-  WebAssembly builds agree to a relative 1e-10 on every reference model.
-- **Strict input.** Unknown fields and kinds are errors, and every error names the JSON
-  path of the field. A model document keeps its meaning across releases.
+  WASI builds of the command-line tool agree to a relative 1e-10 on every reference
+  model.
+- **Strict input.** Unknown fields and kinds are errors. A value that fails validation
+  names its JSON path and the requirement it violates; a structural error gives its line
+  and column. A model document keeps its meaning across releases.
 - **Embeddable.** The library crates are pure Rust without I/O, threads or clocks, under
   MIT or Apache-2.0, and need no commercial software, licence server or network.
 
@@ -121,9 +124,10 @@ console.log(report.quantities.end_displacement.values.tip, "m");
 ## Use it in your application
 
 An integration builds or loads a model document, lets `check` or `solve` reject invalid
-input with the path of the field, reads `stop_reason`, checks the residuals and balances,
-and then reads quantities with their units. The [worked examples](docs/examples.md) do
-this for real engineering questions, each checked against a closed-form value:
+input with an error that locates it, reads `stop_reason`, checks the residuals and
+balances, and then reads quantities with their units. The [worked examples](docs/examples.md)
+do this for real engineering questions. The Rust, Python and JavaScript examples check
+their result against a closed-form value and run in the tests:
 
 | Example | Surface |
 | --- | --- |

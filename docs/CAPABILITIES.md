@@ -6,18 +6,21 @@ linked from each capability is authoritative for its equations, discretization a
 measured errors, and [model.md](model.md) is authoritative for the documents.
 
 A capability appears here as implemented only when it exists in the code and meets the
-evidence rules of [AGENTS.md section 2](../AGENTS.md#physics-and-numerics). A model that
-asks for anything not listed as implemented is rejected with an error.
+evidence rules of [AGENTS.md section 2](../AGENTS.md#physics-and-numerics); an available
+capability that misses part of that evidence is listed as experimental with its gap. A
+model that names a physics kind, field, condition or output that does not exist is rejected
+with an error. A model outside the assumptions of a capability is not detected: read its
+unsupported conditions before you rely on a result.
 
 ## Status
 
 | Status | Meaning |
 | --- | --- |
 | Implemented | In the workspace and verified: an analytical reference derived independently of the solver, a refinement study where the discretization has an error, convergence evidence and signed balances, and native and WASI builds that agree to a relative 1e-10. Available from Rust, the command line, Python and WebAssembly. |
-| Experimental | Available in the code, but its verification is incomplete; the entry names the gap. No capability is experimental today. |
+| Experimental | Available from every surface, but part of its verification is missing; its entry names the gap. Use it with that gap in mind. |
 | Planned | On the [roadmap](ROADMAP.md) and not available. |
 
-**Release status.** Version 0.1.0 is not published yet, so every implemented capability is
+**Release status.** Version 0.1.0 is not published yet, so every available capability is
 used from a checkout until the first release. [README](../README.md#install)
 
 ## Find a capability by problem
@@ -27,15 +30,17 @@ used from a checkout until the first release. [README](../README.md#install)
 | [How far does a bar stretch under end loads, and with what stress?](#axial-deformation-of-a-bar) | Structural mechanics, 1D | `axial_bar` | Implemented |
 | [What pressure drives a laminar flow through a narrow gap between plates?](#laminar-flow-between-parallel-plates) | Fluid mechanics | `laminar_channel` | Implemented |
 | [How hot does a coolant get, and how much heat does it remove from a heated wall?](#coolant-heated-through-a-conductive-wall) | Conjugate heat transfer | `cooling_channel` | Implemented |
-| [How does a solid part deform under loads, and what stresses and reactions result?](#deformation-and-stress-of-an-elastic-solid) | Structural mechanics, 3D | `elastic_solid` | Implemented |
+| [How does a solid part deform under loads, and what stresses and reactions result?](#deformation-and-stress-of-an-elastic-solid) | Structural mechanics, 3D | `elastic_solid` | Experimental |
 | [What temperatures and heat flows develop in a solid part?](#temperature-and-heat-flow-in-a-solid) | Heat transfer | `heat_conduction` | Implemented |
 | [How does heat flow through an assembly of several materials?](#heat-flow-through-several-materials) | Heat transfer | `multimaterial_heat_conduction` | Implemented |
 | [What stresses arise when a heated part is restrained?](#thermal-stress-in-a-restrained-part) | Thermomechanics, one-way coupled | `thermoelastic_solid` | Implemented |
 
 ## What every capability provides
 
-- **Validation before solving.** `check` reports the metrics and quality of every mesh.
-  An invalid input is an error that names the JSON path of the field.
+- **Validation before solving.** `check` reports the metrics of every mesh and the shape
+  quality of every tetrahedral mesh. A value that fails validation is an error that names its JSON path and the requirement
+  it violates. A structural error, such as an unknown or missing field, a wrong type or an
+  unknown kind, is reported by the JSON parser with its line and column.
 - **Convergence evidence.** Each numerical stage reports its threshold, its iterations,
   its stop reason and the residual recomputed from the solved system.
 - **Conservation balances.** Signed terms and their imbalance, reported independently of
@@ -57,7 +62,7 @@ Limits shared by every capability today:
   validate a model of a real part; engineering error also depends on the assumptions, the
   geometry, the mesh and the material data.
 
-## Implemented capabilities
+## Available capabilities
 
 ### Axial deformation of a bar
 
@@ -96,12 +101,12 @@ Limits shared by every capability today:
 | Engineering problem | Outlet temperature, heat duty, wall temperatures and interface heat flux of a coolant flowing between parallel plates past a wall whose far face is held hot |
 | Physics domain | Conjugate heat transfer: laminar flow, wall conduction and coolant energy transport, coupled two-way across nonmatching meshes; `physics.kind` is `cooling_channel` |
 | Status | Implemented |
-| Required inputs | `flow` as for the laminar channel; `wall` with thickness, conductivity, axial and through-thickness meshes and the hot-face temperature; `coolant` with specific heat, axial mesh and inlet temperature; `interface` with the tied regions and the heat transfer coefficient; optional `coupling_solver` |
+| Required inputs | `flow` as for the laminar channel; `wall` with its geometry identity (an id different from that of the flow), thickness, conductivity with its source, axial and through-thickness meshes and the hot-face temperature; `coolant` with specific heat and its source, axial mesh and inlet temperature; `interface` with the tied regions and the heat transfer coefficient; optional `coupling_solver` |
 | Outputs | The flow outputs, `fluid_bulk_temperature`, `wall_temperature`, `outlet_temperature`, `heat_transfer_rate`, `interface_heat_flux` |
 | Assumptions | Uniform hot-face temperature, constant wall conductivity and coolant heat capacity, negligible axial conduction, a prescribed film coefficient, no temperature feedback into the flow |
 | Supported conditions | One wall tied to one named hydraulic wall; independent axial subdivisions of wall and coolant |
 | Unsupported conditions | Computed film coefficients (supply one from a correlation or a measurement), heat flux or convection on the hot face, temperature-dependent properties, turbulence, phase change, viscous dissipation |
-| Verification evidence | Continuous thermal-circuit outlet temperature within 0.5 K on 31 wall and 48 coolant panels; every balance closes within 1e-6 W; first-order refinement of the upwind energy equation. [Physics page](physics/cooling-channel.md), `crates/caekit/tests/cooling_channel.rs` |
+| Verification evidence | Continuous thermal-circuit outlet temperature within 0.5 K on 31 wall and 48 coolant panels; every energy balance closes within 1e-6 W; first-order refinement of the upwind energy equation. [Physics page](physics/cooling-channel.md), `crates/caekit/tests/cooling_channel.rs` |
 | Example | `examples/cooling_channel.json` |
 
 ### Deformation and stress of an elastic solid
@@ -110,7 +115,7 @@ Limits shared by every capability today:
 | --- | --- |
 | Engineering problem | Displacements, Cauchy and von Mises stresses, support reactions and strain energy of a three-dimensional part under surface loads and a uniform body force such as self-weight |
 | Physics domain | Three-dimensional isotropic linear elasticity on linear tetrahedra; `physics.kind` is `elastic_solid` |
-| Status | Implemented |
+| Status | Experimental: the discretization error for curved displacement fields is not measured yet (below) |
 | Required inputs | Geometry revision; tetrahedral mesh with named exterior triangle regions; Young's modulus and Poisson ratio with their source; boundary conditions; optional `body_force_n_m3` |
 | Outputs | `displacement_vector`, `cauchy_stress`, `von_mises_stress`, `nodal_reaction`, `elastic_energy` |
 | Assumptions | Static, small strain and displacement, one connected solid of one material, conforming mesh |

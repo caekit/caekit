@@ -28,7 +28,7 @@ or output reaches the command-line tool and both bindings without a change to th
 
 ```text
  caekit-cli     caekit-py     caekit-wasm       surfaces: translate documents, no physics
-       \            |            /              (caekit-bench and any future interface sit here too)
+       \            |            /              (caekit-bench, the benchmark tool, sits here too)
                  caekit                         model, dispatch, coupled cases, run report
        /            |            \
 caekit-fluids  caekit-thermal  caekit-mechanics domain solvers
@@ -73,9 +73,12 @@ and the layers above a concern use it only through its public items.
 | Mesh and geometry | `caekit-mesh` | Line and tetrahedral meshes, regions, geometry revisions, metrics and quality | Physics |
 | Shared values | `caekit-types` | `Error`, `Output`, `Quantity`, `Balance`, `Pressure`, `MaterialSource`, `Solution` | Solvers |
 | Language bindings | `caekit-py`, `caekit-wasm` | Conversion between the host and the two JSON documents, error mapping | Physics or numerics |
-| Command line and future interfaces | `caekit-cli`; a graphical interface would be another surface | Arguments, file I/O, exit codes, presentation | Physics or numerics; a place in the dependencies of the library crates |
+| Command line | `caekit-cli` | Arguments, file I/O, exit codes | Physics or numerics; a place in the dependencies of the library crates |
+| Verification and measurement | `caekit-conformance`, `caekit-bench`, `caekit-docs` | The conformance suite, the benchmark harness and the compiled documentation examples ([Crates](#crates)) | A place in the dependencies of the library crates |
 
-A surface can be added or removed without changing any report. Changes to this layering
+A surface can be added or removed without changing any report. A graphical interface
+would be a separate project built on the published packages, outside this repository
+([roadmap](ROADMAP.md#8-optional-graphical-interfaces)). Changes to this layering
 that are under consideration, such as a shared finite-element crate, a formats crate or a
 coupling layer, are items of the [roadmap](ROADMAP.md#priorities) and do not apply until a
 change implements them.
