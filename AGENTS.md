@@ -76,7 +76,8 @@ against the code. Link to them; do not copy them here.
   reference models. A change of meaning needs a new schema version and a migration.
 - Unknown versions, fields, physics kinds and condition kinds are errors
   (`deny_unknown_fields`).
-- An input problem returns `Error::invalid(path, message)` with the JSON path of the field.
+- A value that fails validation returns `Error::invalid(path, message)` with the JSON path
+  of the field; structural errors come from the JSON parser with line and column.
   No model input may cause a panic. `expect` and `unreachable!` are for invariants that
   earlier validation established, and their message names that invariant.
 

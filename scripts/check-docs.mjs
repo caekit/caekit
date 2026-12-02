@@ -5,8 +5,9 @@
 //
 // AGENTS.md lists what a change has to update. This script checks the parts of that
 // contract that a program can check: every physics kind has its example, page, tests,
-// README row, a status row and a section in docs/CAPABILITIES.md that agree on its status
-// and link its page, and an llms.txt entry that links its page; no status row, capability
+// README row, an Implemented or Experimental row in docs/CAPABILITIES.md and a section
+// there that links its page and gives the same status, and an llms.txt entry that links
+// its page; no Implemented or Experimental row, capability
 // section or llms.txt physics-kind entry names a kind that does not exist;
 // every output is documented; every crate is described; versions quoted in prose match
 // the manifests; links resolve, including every link and anchor of llms.txt; published
@@ -117,15 +118,16 @@ const advertised = new Map();
 for (const line of capabilities.split("\n").filter((line) => line.trimStart().startsWith("|"))) {
   const row = cells(line);
   const kind = row.map((cell) => /^`([a-z0-9_]+)`$/.exec(cell)?.[1]).find(Boolean);
-  const status = row.map((cell) => /^(Implemented|Experimental)\b/.exec(cell)?.[1]).find(Boolean);
+  const status = row.map((cell) => /^(Implemented|Experimental)\b/.exec(cell.replace(/[*_]/g, ""))?.[1]).find(Boolean);
   if (kind && status) advertised.set(kind, status);
 }
 for (const kind of advertised.keys()) {
   if (!known.has(kind)) problem(`docs/CAPABILITIES.md lists \`${kind}\` as ${advertised.get(kind)}, but no physics kind has that name`);
 }
 const sections = new Map();
-// A section ends at the next heading of level 1, 2 or 3.
-for (const section of capabilities.split(/^### /m).slice(1).map((text) => text.split(/^#{1,2} /m)[0])) {
+// A section ends at the next heading of level 1, 2 or 3; fenced code is ignored, so a
+// shell comment inside it is not mistaken for a heading.
+for (const section of prose("docs/CAPABILITIES.md").split(/^### /m).slice(1).map((text) => text.split(/^#{1,2} /m)[0])) {
   for (const [, kind] of section.matchAll(/`physics\.kind` is `([a-z0-9_]+)`/g)) {
     if (!known.has(kind)) problem(`docs/CAPABILITIES.md describes \`physics.kind\` \`${kind}\`, but no physics kind has that name`);
     sections.set(kind, section);
@@ -146,7 +148,8 @@ for (const variant of kinds) {
   if (!sections.has(kind)) problem(`docs/CAPABILITIES.md has no section that says \`physics.kind\` is \`${kind}\``);
   else {
     if (!sections.get(kind).includes(`(physics/${kebab(variant)}.md)`)) problem(`docs/CAPABILITIES.md: the section of \`${kind}\` does not link ${page}`);
-    const sectionStatus = /^\|\s*Status\s*\|\s*\**(Implemented|Experimental|Planned)\b/m.exec(sections.get(kind))?.[1];
+    const statusRow = sections.get(kind).split("\n").filter((line) => line.trimStart().startsWith("|")).map(cells).find((row) => row[0] === "Status");
+    const sectionStatus = /^(Implemented|Experimental|Planned)\b/.exec((statusRow?.[1] ?? "").replace(/[*_]/g, ""))?.[1];
     if (advertised.has(kind) && sectionStatus !== advertised.get(kind)) {
       problem(`docs/CAPABILITIES.md: the table gives \`${kind}\` the status ${advertised.get(kind)}, its section ${sectionStatus ?? "none"}`);
     }
@@ -158,11 +161,11 @@ for (const variant of kinds) {
 // checkout, and an anchor must name a heading of that file. Inline links (with or without a
 // title), reference definitions and autolinks are all checked, and any other URL is an error.
 const repositoryUrl = /^https:\/\/(?:raw\.githubusercontent\.com\/caekit\/caekit\/master|github\.com\/caekit\/caekit\/(?:blob|tree)\/master)\/([^#?]+)(?:\?[^#]*)?(?:#(.*))?$/;
-const llmsTargets = [
+const llmsTargets = new Set([
   ...[...llms.matchAll(/\]\((\S+?)(?: "[^"]*")?\)/g)].map((match) => match[1]),
   ...[...llms.matchAll(/^\[(?!\^)[^\]]+\]:\s*<?([^\s>]+)>?/gm)].map((match) => match[1]),
   ...[...llms.matchAll(/<(https?:[^>\s]+)>/g)].map((match) => match[1]),
-];
+]);
 const unlisted = llms.replace(/\]\(\S+?(?: "[^"]*")?\)|^\[(?!\^)[^\]]+\]:\s*<?[^\s>]+>?|<https?:[^>\s]+>/gm, "");
 for (const [url] of unlisted.matchAll(/https?:\/\/[^\s)>"]+/g)) {
   problem(`llms.txt contains ${url} outside a link that this script can check`);
