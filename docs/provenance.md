@@ -73,3 +73,16 @@
   Stat. Comput. 5(2), 311–316, 1984, with the refinements of N. J. Higham, "FORTRAN codes for
   estimating the one-norm of a real or complex matrix, with applications to condition
   estimation", ACM Trans. Math. Softw. 14(4), 381–396, 1988.
+- The regularized quasidefinite LDLᵀ of `caekit-numerics` rests on R. J. Vanderbei,
+  "Symmetric quasidefinite matrices", SIAM J. Optim. 5(1), 100–113, 1995 (the factorization
+  exists in every symmetric order), P. E. Gill, M. A. Saunders and J. R. Shinnerl, "On the
+  stability of Cholesky factorization for symmetric quasidefinite systems", SIAM J. Matrix
+  Anal. Appl. 17(1), 35–46, 1996, and M. A. Saunders, "Cholesky-based methods for sparse least
+  squares: the benefits of regularization", in *Linear and Nonlinear Conjugate Gradient-Related
+  Methods*, SIAM, 1996 (static regularization of about the square root of the unit roundoff,
+  removed by refinement). The backward error of the direct solves and of the conformance
+  criterion C3 is that of M. Arioli, J. W. Demmel and I. S. Duff, "Solving sparse linear
+  systems with sparse backward error", SIAM J. Matrix Anal. Appl. 10(2), 165–190, 1989, with
+  their factor 1000 in the threshold. Each is implemented from the description; no code is
+  copied. The bibliographic data of the papers cited for the direct solver were written from
+  memory and have not been checked against the publications.

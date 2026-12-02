@@ -9,10 +9,12 @@ use std::time::{Duration, Instant};
 
 use caekit_conformance::generate::cube::{CubeFamily, dirichlet_laplacian};
 use caekit_conformance::generate::elasticity::{DirichletCube, Lame};
+use caekit_conformance::generate::kkt::lagrange_dirichlet;
 use caekit_conformance::generate::kronecker::{Dimension, laplacian};
+use caekit_conformance::generate::stokes::pinned;
 use caekit_conformance::matrix::SparseMatrix;
 use caekit_numerics::{
-    LdltFactorization, StopReason, SymbolicFactorization, approximate_minimum_degree,
+    LdltFactorization, StopReason, SymbolicFactorization, UnknownSign, approximate_minimum_degree,
 };
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +29,48 @@ pub struct Case {
     pub id: &'static str,
     /// What the matrix is, for the table.
     pub description: &'static str,
-    build: fn() -> SparseMatrix,
+    build: fn() -> Built,
+}
+
+/// A generated matrix, with the signs of its unknowns for a quasidefinite case.
+pub struct Built {
+    matrix: SparseMatrix,
+    /// `None` for a symmetric positive definite case, solved by `solve_direct`; the signs for a
+    /// saddle point case, solved by `solve_quasidefinite`.
+    signs: Option<Vec<UnknownSign>>,
+}
+
+fn spd(matrix: SparseMatrix) -> Built {
+    Built {
+        matrix,
+        signs: None,
+    }
+}
+
+fn kkt(k: usize) -> Built {
+    let kkt = lagrange_dirichlet(k).expect("the case sizes lie within the generator's range");
+    let n = kkt.problem.matrix.size();
+    let signs = (0..n)
+        .map(|i| {
+            if i < kkt.vertices {
+                UnknownSign::Positive
+            } else {
+                UnknownSign::Negative
+            }
+        })
+        .collect();
+    Built {
+        matrix: kkt.problem.matrix,
+        signs: Some(signs),
+    }
+}
+
+fn stokes(m: usize) -> Built {
+    let stokes = pinned(m).expect("m > 0");
+    Built {
+        matrix: stokes.problem.matrix,
+        signs: Some(stokes.signs),
+    }
 }
 
 fn cube(family: CubeFamily, k: usize) -> SparseMatrix {
@@ -52,46 +95,61 @@ fn stiffness(k: usize) -> SparseMatrix {
 /// at two sizes, all with every boundary vertex fixed, so symmetric positive definite. They
 /// are the generated families of docs/conformance.md whose patterns are those of the scalar and
 /// vector problems of the release capabilities.
-pub const CASES: [Case; 8] = [
+pub const CASES: [Case; 11] = [
     Case {
         id: "g1-k16",
         description: "G1 Kuhn Laplacian, k = 16",
-        build: || cube(CubeFamily::Kuhn, 16),
+        build: || spd(cube(CubeFamily::Kuhn, 16)),
     },
     Case {
         id: "g1-k24",
         description: "G1 Kuhn Laplacian, k = 24",
-        build: || cube(CubeFamily::Kuhn, 24),
+        build: || spd(cube(CubeFamily::Kuhn, 24)),
     },
     Case {
         id: "g3-k16",
         description: "G3 five-tet Laplacian, k = 16",
-        build: || cube(CubeFamily::FiveAlternating, 16),
+        build: || spd(cube(CubeFamily::FiveAlternating, 16)),
     },
     Case {
         id: "g3-k24",
         description: "G3 five-tet Laplacian, k = 24",
-        build: || cube(CubeFamily::FiveAlternating, 24),
+        build: || spd(cube(CubeFamily::FiveAlternating, 24)),
     },
     Case {
         id: "g2-3d-k16",
         description: "G2 7-point Laplacian, k = 16",
-        build: || kronecker(Dimension::Three, 16),
+        build: || spd(kronecker(Dimension::Three, 16)),
     },
     Case {
         id: "g2-3d-k24",
         description: "G2 7-point Laplacian, k = 24",
-        build: || kronecker(Dimension::Three, 24),
+        build: || spd(kronecker(Dimension::Three, 24)),
     },
     Case {
         id: "g4-k8",
         description: "G4 elastic stiffness, k = 8",
-        build: || stiffness(8),
+        build: || spd(stiffness(8)),
     },
     Case {
         id: "g4-k12",
         description: "G4 elastic stiffness, k = 12",
-        build: || stiffness(12),
+        build: || spd(stiffness(12)),
+    },
+    Case {
+        id: "g5-k8",
+        description: "G5 KKT, k = 8, quasidefinite",
+        build: || kkt(8),
+    },
+    Case {
+        id: "g5-k12",
+        description: "G5 KKT, k = 12, quasidefinite",
+        build: || kkt(12),
+    },
+    Case {
+        id: "g10-m10000",
+        description: "G10 pinned Stokes analogue, m = 10000, quasidefinite",
+        build: || stokes(10_000),
     },
 ];
 
@@ -140,7 +198,10 @@ pub struct CaseResult {
 /// The right-hand side is `A 1`, so the solve has a known answer; every repetition must give the
 /// same ordering, factor and answer, and `solve_direct` must converge.
 pub fn measure(case: &Case, repeat: usize, warmup: usize) -> Result<CaseResult> {
-    let matrix = (case.build)();
+    let Built { matrix, signs } = (case.build)();
+    if let Some(signs) = signs {
+        return measure_quasidefinite(case, &matrix, &signs, repeat, warmup);
+    }
     let rhs = matrix.multiply(&vec![1.0; matrix.size()]);
     let mut first: Option<(LdltFactorization, Vec<f64>)> = None;
     let mut samples: [Vec<Duration>; 6] = Default::default();
@@ -223,18 +284,100 @@ const STEPS: [&str; 6] = [
     "solve_direct",
 ];
 
-/// The Markdown table of an ordering report.
+/// The timed steps of a quasidefinite case: the structural steps, as for a positive definite
+/// case, and the whole `solve_quasidefinite`, whose factorization and refinement are internal.
+const QUASIDEFINITE_STEPS: [&str; 4] = ["pattern", "order", "analyze", "solve_quasidefinite"];
+
+/// Measures one quasidefinite case: the right-hand side is `A 1`, every repetition must give
+/// the same answer, and the solve must converge.
+fn measure_quasidefinite(
+    case: &Case,
+    matrix: &SparseMatrix,
+    signs: &[UnknownSign],
+    repeat: usize,
+    warmup: usize,
+) -> Result<CaseResult> {
+    let rhs = matrix.multiply(&vec![1.0; matrix.size()]);
+    let mut first: Option<(SymbolicFactorization, Vec<f64>)> = None;
+    let mut samples: [Vec<Duration>; 4] = Default::default();
+    let mut edges = 0;
+    let mut steps = 0;
+    for run in 0..warmup + repeat {
+        let assembly = matrix.to_assembly();
+        let consumed = matrix.to_assembly();
+        let start = Instant::now();
+        let pattern = black_box(&assembly)
+            .pattern()
+            .map_err(|error| format!("{}: {error}", case.id))?;
+        let patterned = Instant::now();
+        let ordering = approximate_minimum_degree(black_box(&pattern));
+        let ordered = Instant::now();
+        let symbolic = SymbolicFactorization::analyze(black_box(&pattern), ordering)
+            .map_err(|error| format!("{}: {error}", case.id))?;
+        let analyzed = Instant::now();
+        let (x, record) =
+            consumed.solve_quasidefinite(black_box(&rhs), black_box(signs), "benchmark", "1");
+        let end = Instant::now();
+        if record.stop_reason != StopReason::Converged {
+            return Err(format!(
+                "{}: the quasidefinite solve did not converge: {record:?}",
+                case.id
+            )
+            .into());
+        }
+        edges = pattern.edges();
+        steps = record.iterations;
+        match &first {
+            None => first = Some((symbolic, x)),
+            Some((expected, answer)) if *expected != symbolic || *answer != x => {
+                return Err(format!(
+                    "{}: repetition {run} produced a different factor structure or answer",
+                    case.id
+                )
+                .into());
+            }
+            Some(_) => {}
+        }
+        if run >= warmup {
+            let marks = [start, patterned, ordered, analyzed, end];
+            for (sample, pair) in samples.iter_mut().zip(marks.windows(2)) {
+                sample.push(pair[1] - pair[0]);
+            }
+        }
+    }
+    let (symbolic, _) = first.expect("parse_args requires repeat >= 1, so the loop ran");
+    Ok(CaseResult {
+        case: case.id.to_owned(),
+        size: matrix.size(),
+        pattern_edges: edges,
+        factor_lower_entries: symbolic.lower_entries(),
+        refinement_steps: steps,
+        timings: QUASIDEFINITE_STEPS
+            .into_iter()
+            .zip(samples)
+            .map(|(step, durations)| statistics(step, durations))
+            .collect(),
+        peak_rss_bytes: peak_resident_bytes(),
+    })
+}
+
+/// The Markdown table of a direct-solver report.
 pub fn markdown(report: &DirectReport) -> String {
     let mut out = crate::environment_line(&report.environment);
     out.push_str(&format!(
         "\n{} timed repetitions after {} warm-up runs per case, each case in its own process. Times are medians; the minimum follows in brackets.\n\n",
         report.repeat, report.warmup
     ));
-    out.push_str("| Case | Rows | Edges of A | Entries of L below the diagonal | Refinement steps | Pattern | Order | Analyze | Factor | Refine | `solve_direct` | Peak resident memory of the process |\n");
+    out.push_str("| Case | Rows | Edges of A | Entries of L below the diagonal | Refinement steps | Pattern | Order | Analyze | Factor | Refine | Whole solve | Peak resident memory of the process |\n");
     out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
     for result in &report.cases {
         let description = case(&result.case).map_or("", |case| case.description);
-        let times: Vec<String> = result.timings.iter().map(crate::format_timing).collect();
+        let mut times: Vec<String> = result.timings.iter().map(crate::format_timing).collect();
+        if times.len() == QUASIDEFINITE_STEPS.len() {
+            // Factor and refinement are internal to `solve_quasidefinite`.
+            times.insert(3, "—".to_owned());
+            times.insert(3, "—".to_owned());
+        }
         out.push_str(&format!(
             "| {description} (`{}`) | {} | {} | {} | {} | {} | {} |\n",
             result.case,

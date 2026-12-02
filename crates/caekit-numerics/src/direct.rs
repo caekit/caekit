@@ -18,6 +18,11 @@ pub const UNIT_ROUNDOFF: f64 = f64::EPSILON / 2.0;
 /// suite gates every direct solver at the same value (docs/conformance.md, criterion C3).
 pub const ACCEPTANCE_THRESHOLD: f64 = 30.0;
 
+/// The factor 1000 of the threshold `τᵢ = 1000 n u (‖Aᵢ‖∞ ‖x‖∞ + |bᵢ|)` below which a row's
+/// componentwise denominator is replaced by the one of `ω₂` (Arioli, Demmel and Duff 1989, who
+/// propose it and whose choice MA48 and MA57 follow).
+pub const SPARSE_BACKWARD_ERROR_FACTOR: f64 = 1000.0;
+
 /// The most refinement steps a solve takes, as LAPACK DGERFS (`ITMAX = 5`).
 pub const MAX_REFINEMENT_STEPS: usize = 5;
 
@@ -62,35 +67,41 @@ impl std::error::Error for FactorizationError {}
 
 /// The square matrix of an assembly with every stored position, including those that hold
 /// exactly 0.0, in row order with ascending columns.
-struct StoredMatrix {
+pub(crate) struct StoredMatrix {
     offsets: Vec<usize>,
     columns: Vec<usize>,
     values: Vec<f64>,
+    /// `‖Aᵢ‖∞`, the largest absolute entry of each row.
+    row_max: Vec<f64>,
 }
 
 impl StoredMatrix {
-    fn from_rows(rows: &[BTreeMap<usize, f64>]) -> Self {
+    pub(crate) fn from_rows(rows: &[BTreeMap<usize, f64>]) -> Self {
         let mut matrix = Self {
             offsets: Vec::with_capacity(rows.len() + 1),
             columns: Vec::new(),
             values: Vec::new(),
+            row_max: Vec::with_capacity(rows.len()),
         };
         matrix.offsets.push(0);
         for row in rows {
+            let mut largest = 0.0_f64;
             for (&column, &value) in row {
                 matrix.columns.push(column);
                 matrix.values.push(value);
+                largest = largest.max(value.abs());
             }
+            matrix.row_max.push(largest);
             matrix.offsets.push(matrix.columns.len());
         }
         matrix
     }
 
-    fn size(&self) -> usize {
+    pub(crate) fn size(&self) -> usize {
         self.offsets.len() - 1
     }
 
-    fn row(&self, row: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
+    pub(crate) fn row(&self, row: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
         let range = self.offsets[row]..self.offsets[row + 1];
         self.columns[range.clone()]
             .iter()
@@ -98,23 +109,51 @@ impl StoredMatrix {
             .zip(self.values[range].iter().copied())
     }
 
-    /// `b − A x` and `|A| |x| + |b|`, each row summed in ascending column order.
-    fn residual_and_scale(&self, x: &[f64], b: &[f64]) -> (Vec<f64>, Vec<f64>) {
-        (0..self.size())
-            .map(|row| {
-                let (product, scale) =
-                    self.row(row)
-                        .fold((0.0, 0.0), |(product, scale), (column, value)| {
-                            let term = value * x[column];
-                            (product + term, scale + term.abs())
-                        });
-                (b[row] - product, scale + b[row].abs())
-            })
-            .unzip()
+    /// `b − A x` and the denominators of the sparse backward error of Arioli, Demmel and Duff
+    /// (1989), each row summed in ascending column order.
+    ///
+    /// Row i keeps the componentwise denominator `(|A| |x| + |b|)ᵢ` (the rows of `ω₁`) unless it
+    /// is at most `τᵢ = 1000 n u (‖Aᵢ‖∞ ‖x‖∞ + |bᵢ|)`; then it takes `(|A| |x|)ᵢ + ‖Aᵢ‖∞ ‖x‖∞` (the
+    /// rows of `ω₂`), whose backward perturbation may also change the zeros of row i. The third
+    /// vector marks the rows of `ω₂`. A row whose componentwise denominator is 0 has a zero
+    /// residual and counts as exact either way.
+    pub(crate) fn residual_and_scale(
+        &self,
+        x: &[f64],
+        b: &[f64],
+    ) -> (Vec<f64>, Vec<f64>, Vec<bool>) {
+        let n = self.size();
+        let x_norm = x
+            .iter()
+            .fold(0.0_f64, |largest, value| largest.max(value.abs()));
+        let mut residual = Vec::with_capacity(n);
+        let mut denominator = Vec::with_capacity(n);
+        let mut second = Vec::with_capacity(n);
+        for (row, &b_row) in b.iter().enumerate().take(n) {
+            let (product, magnitude) =
+                self.row(row)
+                    .fold((0.0, 0.0), |(product, magnitude), (column, value)| {
+                        let term = value * x[column];
+                        (product + term, magnitude + term.abs())
+                    });
+            let row_norm = self.row_max[row] * x_norm;
+            let componentwise = magnitude + b_row.abs();
+            let tau =
+                SPARSE_BACKWARD_ERROR_FACTOR * n as f64 * UNIT_ROUNDOFF * (row_norm + b_row.abs());
+            let is_second = componentwise > 0.0 && componentwise <= tau;
+            residual.push(b_row - product);
+            denominator.push(if is_second {
+                magnitude + row_norm
+            } else {
+                componentwise
+            });
+            second.push(is_second);
+        }
+        (residual, denominator, second)
     }
 
     /// The 1-norm of `S A S`, the largest absolute column sum, with `S = diag(scale)`.
-    fn scaled_norm_one(&self, scale: &[f64]) -> f64 {
+    pub(crate) fn scaled_norm_one(&self, scale: &[f64]) -> f64 {
         let mut sums = vec![0.0_f64; self.size()];
         for row in 0..self.size() {
             for (column, value) in self.row(row) {
@@ -135,7 +174,7 @@ impl StoredMatrix {
             .collect()
     }
 
-    fn max_row_entries(&self) -> usize {
+    pub(crate) fn max_row_entries(&self) -> usize {
         self.offsets
             .windows(2)
             .map(|pair| pair[1] - pair[0])
@@ -144,8 +183,9 @@ impl StoredMatrix {
     }
 }
 
-/// The componentwise backward error `ω = maxᵢ |b − A x|ᵢ / (|A| |x| + |b|)ᵢ` of Oettli and Prager,
-/// with the underflow guard of LAPACK DGERFS: for row i with `nzᵢ` stored entries plus one,
+/// The sparse backward error `ω = max(ω₁, ω₂) = maxᵢ |b − A x|ᵢ / dᵢ` of Arioli, Demmel and Duff
+/// (1989), with the denominators `dᵢ` of [`StoredMatrix::residual_and_scale`]: the componentwise
+/// error of Oettli and Prager on the rows of `ω₁`. With the underflow guard of LAPACK DGERFS: for row i with `nzᵢ` stored entries plus one,
 /// `SAFE1 = nzᵢ · f64::MIN_POSITIVE` and `SAFE2 = SAFE1 / UNIT_ROUNDOFF`, a denominator above
 /// SAFE2 gives `|rᵢ| / denᵢ` and any other `(|rᵢ| + SAFE1) / (denᵢ + SAFE1)`.
 ///
@@ -154,7 +194,11 @@ impl StoredMatrix {
 /// denominator is 0, which would pin ω at 1 for a decoupled row with zero load); and a
 /// denominator that is not finite makes ω NaN, because the ratio then measures nothing. NaN
 /// when a ratio is NaN.
-fn componentwise_backward_error(matrix: &StoredMatrix, residual: &[f64], scale: &[f64]) -> f64 {
+pub(crate) fn componentwise_backward_error(
+    matrix: &StoredMatrix,
+    residual: &[f64],
+    scale: &[f64],
+) -> f64 {
     let mut omega = 0.0_f64;
     for row in 0..matrix.size() {
         let nz = (matrix.offsets[row + 1] - matrix.offsets[row] + 1) as f64;
@@ -179,6 +223,22 @@ fn componentwise_backward_error(matrix: &StoredMatrix, residual: &[f64], scale: 
     omega
 }
 
+/// `ω₂` alone: the largest ratio over the rows marked in `second`, 0 when there is none.
+pub(crate) fn omega_two(residual: &[f64], denominator: &[f64], second: &[bool]) -> f64 {
+    residual
+        .iter()
+        .zip(denominator)
+        .zip(second)
+        .filter(|(_, second)| **second)
+        .fold(0.0_f64, |largest, ((r, d), _)| {
+            if *r == 0.0 {
+                largest
+            } else {
+                largest.max(r.abs() / d)
+            }
+        })
+}
+
 /// The largest componentwise backward error accepted for an answer: [`ACCEPTANCE_THRESHOLD`]
 /// times the unit of LAPACK DGET07, `(m+1) ε + (m+1) UNFL / max(AXBI, (m+1) UNFL)`, with `m`
 /// the largest number of stored entries in a row, `UNFL = f64::MIN_POSITIVE` and `AXBI` the
@@ -186,7 +246,7 @@ fn componentwise_backward_error(matrix: &StoredMatrix, residual: &[f64], scale: 
 /// zero entry is left out of AXBI, unlike in DGET07: its row has a zero residual, which
 /// [`componentwise_backward_error`] counts as exact, and with it the limit would grow to about
 /// [`ACCEPTANCE_THRESHOLD`] and accept any answer.
-fn backward_error_limit(matrix: &StoredMatrix, scale: &[f64]) -> f64 {
+pub(crate) fn backward_error_limit(matrix: &StoredMatrix, scale: &[f64]) -> f64 {
     let nz1 = (matrix.max_row_entries() + 1) as f64;
     let unfl = f64::MIN_POSITIVE;
     let axbi = scale
@@ -201,7 +261,12 @@ fn backward_error_limit(matrix: &StoredMatrix, scale: &[f64]) -> f64 {
 /// conformance suite applies to every direct answer: C1, `‖r‖₁ / (‖A‖₁ ‖x‖₁ u)` of DGET02, and C2,
 /// `‖r‖∞ / ((‖A‖∞ ‖x‖∞ + ‖b‖∞) u)` (Rigal and Gaches). Both are 0 for an exactly zero residual;
 /// C1 is `1/u` when `‖A‖₁` or `‖x‖₁` is zero and C2 is infinite when its denominator is.
-fn normwise_ratios(matrix: &StoredMatrix, x: &[f64], b: &[f64], residual: &[f64]) -> [f64; 2] {
+pub(crate) fn normwise_ratios(
+    matrix: &StoredMatrix,
+    x: &[f64],
+    b: &[f64],
+    residual: &[f64],
+) -> [f64; 2] {
     let norm_one = |v: &[f64]| v.iter().fold(0.0_f64, |sum, value| sum + value.abs());
     let norm_inf = |v: &[f64]| {
         v.iter()
@@ -277,7 +342,29 @@ impl LdltFactorization {
         }
         let symbolic = SymbolicFactorization::analyze(&pattern, permutation)
             .map_err(FactorizationError::Structure)?;
-        numeric(&assembly.rows, symbolic)
+        numeric(&assembly.rows, symbolic, None)
+    }
+
+    /// Factors a matrix whose pivots must have given signs: the pivot of original row `i` must
+    /// be positive where `negative[i]` is false and negative where it is true. This is the
+    /// factorization of a symmetric quasidefinite matrix, which exists in every symmetric order
+    /// (Vanderbei 1995); [`SparseAssembly::solve_quasidefinite`] builds one by regularization.
+    pub(crate) fn factor_signed(
+        assembly: &SparseAssembly,
+        permutation: Permutation,
+        negative: &[bool],
+    ) -> Result<Self, FactorizationError> {
+        let pattern = assembly.pattern().map_err(FactorizationError::Structure)?;
+        if assembly
+            .rows
+            .iter()
+            .any(|row| row.values().any(|value| !value.is_finite()))
+        {
+            return Err(FactorizationError::NotFinite);
+        }
+        let symbolic = SymbolicFactorization::analyze(&pattern, permutation)
+            .map_err(FactorizationError::Structure)?;
+        numeric(&assembly.rows, symbolic, Some(negative))
     }
 
     /// The symbolic factorization, with the permutation, that this factor follows.
@@ -331,10 +418,12 @@ impl LdltFactorization {
     }
 }
 
-/// Up-looking numeric factorization on the pattern of `symbolic`.
+/// Up-looking numeric factorization on the pattern of `symbolic`. Every pivot must be finite and
+/// positive, or, with `negative`, of the sign that it gives for the pivot's original row.
 fn numeric(
     rows: &[BTreeMap<usize, f64>],
     symbolic: SymbolicFactorization,
+    negative: Option<&[bool]>,
 ) -> Result<LdltFactorization, FactorizationError> {
     let n = rows.len();
     let permutation = symbolic.permutation().clone();
@@ -389,7 +478,9 @@ fn numeric(
             l_values[p] = lkj;
             filled[j] += 1;
         }
-        if !(d > 0.0 && d.is_finite()) {
+        let expected_negative = negative.is_some_and(|negative| negative[old]);
+        let signed = if expected_negative { -d } else { d };
+        if !(signed > 0.0 && signed.is_finite()) {
             return Err(FactorizationError::PivotBreakdown {
                 position: k,
                 row: old,
@@ -440,41 +531,54 @@ impl LdltFactorization {
     }
 
     fn refine(&self, matrix: &StoredMatrix, rhs: &[f64]) -> Option<RefinedSolution> {
-        let mut x = self.solve(rhs)?;
-        let mut best = x.clone();
-        let mut backward_errors = Vec::new();
-        let mut residual_l2 = Vec::new();
-        let mut returned = 0;
-        let mut previous = 3.0;
-        loop {
-            let (residual, scale) = matrix.residual_and_scale(&x, rhs);
-            let omega = componentwise_backward_error(matrix, &residual, &scale);
-            backward_errors.push(omega);
-            residual_l2.push(norm(&residual));
-            let step = backward_errors.len() - 1;
-            if omega < backward_errors[returned] {
-                returned = step;
-                best.clone_from(&x);
-            }
-            let refine =
-                omega > UNIT_ROUNDOFF && 2.0 * omega <= previous && step < MAX_REFINEMENT_STEPS;
-            if !refine {
-                break;
-            }
-            previous = omega;
-            let correction = self.solve(&residual)?;
-            for (value, delta) in x.iter_mut().zip(&correction) {
-                *value += delta;
-            }
-        }
-        Some(RefinedSolution {
-            x: best,
-            backward_errors,
-            residual_l2,
-            returned,
-        })
+        refine_with(matrix, rhs, &|v| self.solve(v), MAX_REFINEMENT_STEPS)
     }
+}
 
+/// Solves `A x = b` with an approximate inverse `solve` and refines against `matrix`, by the rule
+/// of [`LdltFactorization::solve_refined`] with at most `max_steps` steps. `None` when `solve`
+/// returns `None`.
+pub(crate) fn refine_with(
+    matrix: &StoredMatrix,
+    rhs: &[f64],
+    solve: &dyn Fn(&[f64]) -> Option<Vec<f64>>,
+    max_steps: usize,
+) -> Option<RefinedSolution> {
+    let mut x = solve(rhs)?;
+    let mut best = x.clone();
+    let mut backward_errors = Vec::new();
+    let mut residual_l2 = Vec::new();
+    let mut returned = 0;
+    let mut previous = 3.0;
+    loop {
+        let (residual, scale, _) = matrix.residual_and_scale(&x, rhs);
+        let omega = componentwise_backward_error(matrix, &residual, &scale);
+        backward_errors.push(omega);
+        residual_l2.push(norm(&residual));
+        let step = backward_errors.len() - 1;
+        if omega < backward_errors[returned] {
+            returned = step;
+            best.clone_from(&x);
+        }
+        let refine = omega > UNIT_ROUNDOFF && 2.0 * omega <= previous && step < max_steps;
+        if !refine {
+            break;
+        }
+        previous = omega;
+        let correction = solve(&residual)?;
+        for (value, delta) in x.iter_mut().zip(&correction) {
+            *value += delta;
+        }
+    }
+    Some(RefinedSolution {
+        x: best,
+        backward_errors,
+        residual_l2,
+        returned,
+    })
+}
+
+impl LdltFactorization {
     /// An estimate of `‖(S A S)⁻¹‖₁ = ‖S⁻¹ A⁻¹ S⁻¹‖₁`, with `S⁻¹ = diag(root_diagonal)`, from at
     /// most nine solves with the factors and one more for Higham's alternating vector, by
     /// Higham's (1988) algorithm 4.1 (LAPACK DLACN2), which refines Hager (1984); both are cited
@@ -485,82 +589,90 @@ impl LdltFactorization {
     /// starting vectors and the choice of the largest entry (the first one on a tie) are fixed,
     /// so the estimate is deterministic.
     fn inverse_norm_one_estimate(&self, root_diagonal: &[f64]) -> f64 {
-        let n = self.diagonal.len();
-        if n == 0 {
-            return 0.0;
-        }
-        let sign = |value: f64| if value >= 0.0 { 1.0 } else { -1.0 };
-        let norm_one = |v: &[f64]| v.iter().fold(0.0, |sum, value| sum + value.abs());
         let solve = |v: &[f64]| {
             let scaled: Vec<f64> = v.iter().zip(root_diagonal).map(|(v, r)| v * r).collect();
-            let mut y = self
-                .solve(&scaled)
-                .expect("the vector has one entry per row");
+            let mut y = self.solve(&scaled)?;
             for (y, r) in y.iter_mut().zip(root_diagonal) {
                 *y *= r;
             }
-            y
+            Some(y)
         };
-
-        let mut x = vec![1.0 / n as f64; n];
-        let mut y = solve(&x);
-        let mut estimate = norm_one(&y);
-        if n > 1 {
-            let mut signs: Vec<f64> = y.iter().copied().map(sign).collect();
-            let mut z = solve(&signs);
-            // Higham (1988), algorithm 4.1, as LAPACK DLACN2: the first pass always moves to a
-            // unit vector, because a constant z passes the convergence test at x = e/n.
-            for pass in 0..4 {
-                let (j, largest) = z.iter().enumerate().fold((0, -1.0), |best, (i, value)| {
-                    if value.abs() > best.1 {
-                        (i, value.abs())
-                    } else {
-                        best
-                    }
-                });
-                let along_x: f64 = z.iter().zip(&x).fold(0.0, |sum, (z, x)| sum + z * x);
-                if pass > 0 && largest <= along_x {
-                    break;
-                }
-                x = vec![0.0; n];
-                x[j] = 1.0;
-                y = solve(&x);
-                let next = norm_one(&y);
-                let next_signs: Vec<f64> = y.iter().copied().map(sign).collect();
-                if next <= estimate || next_signs == signs {
-                    estimate = estimate.max(next);
-                    break;
-                }
-                estimate = next;
-                signs = next_signs;
-                if pass == 3 {
-                    break;
-                }
-                z = solve(&signs);
-            }
-        }
-        // Higham's extra vector with alternating signs and growing size guards against the
-        // cases where the gradient iteration stalls.
-        let denominator = (n.max(2) - 1) as f64;
-        let alternating: Vec<f64> = (0..n)
-            .map(|i| {
-                let magnitude = 1.0 + i as f64 / denominator;
-                if i % 2 == 0 { magnitude } else { -magnitude }
-            })
-            .collect();
-        let extra = 2.0 * norm_one(&solve(&alternating)) / (3.0 * n as f64);
-        estimate.max(extra)
+        estimate_inverse_norm_one(self.diagonal.len(), &solve)
+            .expect("every vector has one entry per row, so every solve succeeds")
     }
+}
+
+/// Higham's (1988) algorithm 4.1 (LAPACK DLACN2) for a symmetric matrix of size `n` whose
+/// inverse is applied by `solve`; see [`LdltFactorization::inverse_norm_one_estimate`]. `None`
+/// as soon as a solve returns `None`.
+pub(crate) fn estimate_inverse_norm_one(
+    n: usize,
+    solve: &dyn Fn(&[f64]) -> Option<Vec<f64>>,
+) -> Option<f64> {
+    if n == 0 {
+        return Some(0.0);
+    }
+    let sign = |value: f64| if value >= 0.0 { 1.0 } else { -1.0 };
+    let norm_one = |v: &[f64]| v.iter().fold(0.0, |sum, value| sum + value.abs());
+
+    let mut x = vec![1.0 / n as f64; n];
+    let mut y = solve(&x)?;
+    let mut estimate = norm_one(&y);
+    if n > 1 {
+        let mut signs: Vec<f64> = y.iter().copied().map(sign).collect();
+        let mut z = solve(&signs)?;
+        // Higham (1988), algorithm 4.1, as LAPACK DLACN2: the first pass always moves to a
+        // unit vector, because a constant z passes the convergence test at x = e/n.
+        for pass in 0..4 {
+            let (j, largest) = z.iter().enumerate().fold((0, -1.0), |best, (i, value)| {
+                if value.abs() > best.1 {
+                    (i, value.abs())
+                } else {
+                    best
+                }
+            });
+            let along_x: f64 = z.iter().zip(&x).fold(0.0, |sum, (z, x)| sum + z * x);
+            if pass > 0 && largest <= along_x {
+                break;
+            }
+            x = vec![0.0; n];
+            x[j] = 1.0;
+            y = solve(&x)?;
+            let next = norm_one(&y);
+            let next_signs: Vec<f64> = y.iter().copied().map(sign).collect();
+            if next <= estimate || next_signs == signs {
+                estimate = estimate.max(next);
+                break;
+            }
+            estimate = next;
+            signs = next_signs;
+            if pass == 3 {
+                break;
+            }
+            z = solve(&signs)?;
+        }
+    }
+    // Higham's extra vector with alternating signs and growing size guards against the
+    // cases where the gradient iteration stalls.
+    let denominator = (n.max(2) - 1) as f64;
+    let alternating: Vec<f64> = (0..n)
+        .map(|i| {
+            let magnitude = 1.0 + i as f64 / denominator;
+            if i % 2 == 0 { magnitude } else { -magnitude }
+        })
+        .collect();
+    let extra = 2.0 * norm_one(&solve(&alternating)?) / (3.0 * n as f64);
+    Some(estimate.max(extra))
 }
 
 /// Whether an estimated reciprocal condition number allows an answer: at least
 /// [`UNIT_ROUNDOFF`], the boundary included. NaN does not (decision 4 of docs/conformance.md).
-fn condition_is_acceptable(rcond: f64) -> bool {
+pub(crate) fn condition_is_acceptable(rcond: f64) -> bool {
     rcond >= UNIT_ROUNDOFF
 }
 
 /// Marks a direct stage refused, with the reason.
-fn breakdown(mut record: Convergence, diagnostic: String) -> Convergence {
+pub(crate) fn breakdown(mut record: Convergence, diagnostic: String) -> Convergence {
     record.stop_reason = StopReason::NumericalBreakdown;
     record.diagnostic = Some(diagnostic);
     record
@@ -642,7 +754,7 @@ impl SparseAssembly {
         let solution = factor
             .refine(&matrix, rhs)
             .expect("the right-hand side and the matrix have one entry per row");
-        let (residual, scale) = matrix.residual_and_scale(&solution.x, rhs);
+        let (residual, scale, second) = matrix.residual_and_scale(&solution.x, rhs);
         let omega = solution.backward_errors[solution.returned];
         let limit = backward_error_limit(&matrix, &scale);
         let threshold_terms: Vec<f64> = scale.iter().map(|s| limit * s).collect();
@@ -653,6 +765,8 @@ impl SparseAssembly {
         record.residual_threshold = threshold.is_finite().then_some(threshold);
         record.final_true_residual_l2 = true_residual.is_finite().then_some(true_residual);
         record.componentwise_backward_error = Some(omega).filter(|omega| omega.is_finite());
+        record.backward_error_omega2 =
+            Some(omega_two(&residual, &scale, &second)).filter(|omega| omega.is_finite());
 
         if n > 0 {
             // The condition of the symmetrically equilibrated matrix S A S, S = diag(1/√aᵢᵢ), as
@@ -923,7 +1037,7 @@ mod tests {
         let mut assembly = SparseAssembly::new(1);
         assembly.add(0, 0, 1.0);
         let matrix = StoredMatrix::from_rows(&assembly.rows);
-        let (residual, scale) = matrix.residual_and_scale(&[1.0e-300], &[3.0e-300]);
+        let (residual, scale, _) = matrix.residual_and_scale(&[1.0e-300], &[3.0e-300]);
         let safe1 = 2.0 * f64::MIN_POSITIVE;
         assert_eq!(
             componentwise_backward_error(&matrix, &residual, &scale),
@@ -986,6 +1100,25 @@ mod tests {
             (rcond - exact).abs() <= 1e-9 * exact,
             "{rcond} against {exact}"
         );
+    }
+
+    /// A row below `τᵢ` takes the denominator of ω₂. A = I, x = (10⁻²⁰, 1), b = (0, 1): row 0
+    /// has `(|A||x| + |b|)₀ = 10⁻²⁰`, below `τ₀ = 1000 · 2 · u · (1 · 1 + 0) ≈ 2.2e-13`, so its
+    /// denominator is `10⁻²⁰ + ‖A₀‖∞ ‖x‖∞ = 1` (rounded) and its ratio `10⁻²⁰`, where the
+    /// componentwise error of DGERFS would give 1.
+    #[test]
+    fn a_row_below_tau_uses_the_denominator_of_omega_two() {
+        let mut assembly = SparseAssembly::new(2);
+        assembly.add(0, 0, 1.0);
+        assembly.add(1, 1, 1.0);
+        let matrix = StoredMatrix::from_rows(&assembly.rows);
+        let (residual, denominator, second) =
+            matrix.residual_and_scale(&[1.0e-20, 1.0], &[0.0, 1.0]);
+        assert_eq!(second, vec![true, false]);
+        assert_eq!(denominator, vec![1.0e-20 + 1.0, 1.0 + 1.0]);
+        let omega = componentwise_backward_error(&matrix, &residual, &denominator);
+        assert_eq!(omega, 1.0e-20 / (1.0e-20 + 1.0));
+        assert_eq!(omega_two(&residual, &denominator, &second), omega);
     }
 
     #[test]

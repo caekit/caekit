@@ -1,8 +1,9 @@
 # Core conformance suite
 
 > **Status: accepted; the generated tier is implemented for the conjugate gradient, for the
-> ordering and symbolic analysis of the direct solver ([3b](#3b-ordering-and-symbolic-analysis))
-> and for its simplicial LDLᵀ ([3c](#3c-simplicial-ldl-factorization)).** The
+> ordering and symbolic analysis of the direct solver ([3b](#3b-ordering-and-symbolic-analysis)),
+> its simplicial LDLᵀ ([3c](#3c-simplicial-ldl-factorization)) and its regularized
+> quasidefinite LDLᵀ ([3d](#3d-regularized-quasidefinite-ldl-factorization)).** The
 > maintainer took the decisions of [section 5](#5-decisions) on 30 November 2026, each as
 > recommended, and they are recorded in
 > [ROADMAP.md, Decisions taken](ROADMAP.md#decisions-taken). The crate
@@ -59,7 +60,7 @@ In C1 to C5, C9 and C10, ε is LAPACK's `DLAMCH('Epsilon')` = 2⁻⁵³ (`criter
 |---|---|---|---|---|
 | C1 | Solution residual ratio ‖b−Ax‖₁ / (‖A‖₁‖x‖₁ε), with no factor n; 0 for n = 0 and 1/ε if ‖A‖ or ‖x‖ is 0, as DGET02. CAEKit adds: 0 when the recomputed residual is exactly 0, so that an exact zero answer (b = 0) is not judged wrong | < THRESH | direct solvers | DGET02 [V] |
 | C2 | Normwise backward error η = ‖b−Ax‖ / (‖A‖‖x‖+‖b‖) | direct: η/ε < THRESH, with ∞-norms. Iterative: the recomputed ‖b−Ax‖₂ ≤ max(atol, rtol‖b‖₂) plus the C12 allowance, at the suite's required rtol = 1e-10 and atol = 0, whatever the solver declares. The reported ∞-norm η of an iterative answer is then at most √n·rtol, because ‖r‖∞ ≤ ‖r‖₂ and ‖b‖₂ ≤ √n‖b‖∞ | all solvers | Rigal–Gaches 1967 [S]; Higham 2002 Thm 7.1 [S] |
-| C3 | Componentwise ω = maxᵢ \|b−Ax\|ᵢ / (\|A\|\|x\|+\|b\|)ᵢ, with the DGERFS SAFE1/SAFE2 guard. DGERFS sets NZ = N+1 in its code; using row nnz + 1 is a CAEKit adaptation. A second one: a row whose residual is exactly 0 gives 0, where DGERFS's guard gives 1 for a zero denominator | DGET07-2 form < THRESH for direct solvers, with the largest row count + 1 in place of N + 1 for the same reason, and AXBI taken over the nonzero entries of \|A\|\|x\|+\|b\|; report-only for iterative solvers (decision 3) | all solvers | Oettli–Prager 1964 [S]; dgerfs.f, dget07.f [V] |
+| C3 | Sparse backward error ω = max(ω₁, ω₂) of Arioli, Demmel and Duff (1989): ω₁ = maxᵢ \|b−Ax\|ᵢ / (\|A\|\|x\|+\|b\|)ᵢ, the componentwise error, over the rows whose denominator exceeds τᵢ = 1000 n ε (‖Aᵢ‖∞‖x‖∞ + \|bᵢ\|); ω₂ = maxᵢ \|b−Ax\|ᵢ / ((\|A\|\|x\|)ᵢ + ‖Aᵢ‖∞‖x‖∞) over the others (decided on 2 December 2026, [ROADMAP](ROADMAP.md#decisions-taken)). With the DGERFS SAFE1/SAFE2 guard. DGERFS sets NZ = N+1 in its code; using row nnz + 1 is a CAEKit adaptation. A second one: a row whose residual is exactly 0 gives 0, where DGERFS's guard gives 1 for a zero denominator | DGET07-2 form < THRESH for direct solvers, with the largest row count + 1 in place of N + 1 for the same reason, and AXBI taken over the nonzero entries of \|A\|\|x\|+\|b\|; report-only for iterative solvers (decision 3) | all solvers | Oettli–Prager 1964 [S]; dgerfs.f, dget07.f [V] |
 | C4 | Reconstruction ratio ‖PAPᵀ − LDLᵀ‖₁ / (n‖A‖₁ε) (LU form: PAQ − LU). In addition, every entry outside the predicted pattern must be exactly 0. Factors with a value that is not finite are malformed, and a NaN in A gives a NaN ratio, which fails | < THRESH | factorizations | DGET01/DPOT01/DSYT01 [V] |
 | C5 | Forward error ‖x−x*‖∞·RCOND / (‖x*‖∞ε), with RCOND **exact** (analytic, or from an explicit inverse as DCHKGE does), not estimated | < THRESH | manufactured x* | DGET04, dchkge.f [V] |
 | C6 | Inertia (n₊, n₋, n₀) of D equals the analytic count exactly. Count each 2×2 block by its eigenvalues, with the sign of its determinant ac − b² decided exactly from the mantissas and exponents: a rounded determinant can have the wrong sign, for example 0 instead of −2⁻⁵⁴ for [[3, 1], [1, fl(1/3)]] [T]. Bunch–Kaufman blocks give (1,1), threshold 2×2 pivots need not. A pivot that is not finite is a malformed factor | exact integers | indefinite LDLᵀ | Sylvester; Bunch–Kaufman 1977 [S] |
@@ -99,6 +100,7 @@ file named in the last column. The meshes are `generate::mesh::unit_cube`, assem
 | G6 | Nonsymmetric | 1D Galerkin convection–diffusion, rows (−ε/h − w/2, 2ε/h, −ε/h + w/2) with w > 0 towards x = 1; 3D on G1 with w = s(1, 1/2, 1/4) | 1D: u_i = a + b rⁱ with r = (1+Pe)/(1−Pe), signed Pe = wh/(2ε), checked against the exact integer solution for six Pe [T]. 3D: the convection matrix is skew on interior vertices, so ‖A−Aᵀ‖_F/‖A‖_F = 2t/√(1+t²); the research run's 0.92 to 1.74 is k = 4 with s from about 47 to 160 [T, read]. A converged 3D run is held to a forward error bound from √n/λ_min((A+Aᵀ)/2) [T] | `convection` |
 | G7 | Singular | Neumann Laplacian of a path and of G1 (null space = constants); free elasticity (null space = the 6 rigid-body modes, exactly 6 on a face-connected mesh); an empty row and column; zeroed columns after LAPACK types 5–7, kept as stored 0.0 | K·1 = 0 and K·r = 0 within derived rounding bounds; a uniform extension is not in the null space [T]. Predicted C8 indices j, 0, n−1 and ⌊n/2⌋ confirmed by elimination without pivoting [T] | `singular`, `elasticity` |
 | G8 | Accuracy traps | Wilkinson matrix; scaled integer Hilbert H′ = lcm(1..2n−1)·H, exact for n ≤ 20; power-of-two scaling SAS; the 2×2 matrices of section 3 | Wilkinson: growth exactly 2^(n−1) with LAPACK's first-max tie-break, and with x* = ones partial pivoting returns an error of exactly 1.0 for every n ≥ 55, with every pivot nonzero, so nothing warns [T]. Hilbert: exact ‖H′⁻¹‖∞ from the closed-form inverse, verified in i128 for n ≤ 18, and RCOND for n ≤ 20 [T]. The badly scaled 2×2 has an exact inverse, and its forward check fails when its ‖A⁻¹‖∞ is understated by 1 % [T]. SAS: Jacobi-PCG iterates are bitwise S⁻¹x up to the first restart [T] | `traps` |
+| G10 | Saddle point (Stokes analogue) | 1D: m interior velocities with K = tridiag(−1, 2, −1), and pressures on the cells with the divergence B, (Bu)_c = u_c − u_(c−1); `enclosed` keeps all m + 1 pressures, `pinned` removes the last. Integer entries and answer | Bᵀ1 = 0 and B of full column rank, so the enclosed null space is exactly (0, 1) and its inertia (m, m, 1); pinned, B′ is unit lower bidiagonal and the inertia (m, m, 0), by Haynsworth's additivity [derived in the generator] | `quasidefinite` |
 | G9 | Ordering | Arrowhead, path, complete binary tree and band patterns, diagonally dominant, under a fixed scramble i ↦ (a·i + c) mod n | Zero fill with the hub last, (n−1)(n−2)/2 with the hub first; zero fill for trees eliminated leaves first; L equal to the band for a band in natural order; the scramble undone recovers zero fill [T] | `symbolic`, `harness` |
 
 The minimum-degree fill measured during the research run (SuperLU MMD as a stand-in for
@@ -255,6 +257,46 @@ are in `tests/ldlt.rs`.
   (libtest's own times; Intel Xeon 2.10 GHz VM, 4 logical CPUs, rustc 1.97.0, Node.js from
   this environment).
 
+## 3d. Regularized quasidefinite LDL factorization
+
+`SparseAssembly::solve_quasidefinite` solves a symmetric indefinite system whose unknowns the
+caller declares positive or negative ([decided](ROADMAP.md#decisions-taken)). It equilibrates
+`Â = S A S` with `S = diag(1/√maxⱼ|aᵢⱼ|)`, factors `Â + δ diag(±1)`, δ = 2⁻²⁶, without pivoting
+in the minimum degree order, and refines against the original A, at most 10 steps. It
+estimates RCOND of Â from solves that are themselves refined against Â, and accepts the answer
+as the simplicial solve does, from the original A and b. The harness runs it as
+`harness::QuasidefiniteLdlt` with the signs of each problem; the tests are in
+`tests/quasidefinite.rs`.
+
+| Problem | Measured outcome | Suite verdict |
+|---|---|---|
+| G10 pinned, m = 1, 2, 5, 20, 100 | Converged, C1 to C3 and C12 by the harness, forward error below 1e-9 against the integer answer, at most 3 refinement steps [T; steps T, read] | Verified answer |
+| G5 KKT k = 2, 3, multipliers negative | Converged. Some constraint rows `x_v = 0` have a zero componentwise denominator at the exact answer; with DGERFS's ω they gave ω = 1 and the harness judged the converged run wrong, which led to the decision on the sparse backward error [T] | Verified answer |
+| G10 enclosed, m = 1, 5, 20, 100, consistent b | The answer itself converges, to the pressure level the regularization picks; the refined solves of the condition estimate do not, and the stage is refused as singular [T] | Refusal |
+| G10 enclosed with an inconsistent b, G5 with a duplicated constraint | Refused [T] | Refusal |
+| G5 declared positive throughout; G1 declared negative | Refused at the first pivot whose sign differs from the declared one, in a vertex row of G5 [T] | Refusal |
+| G1 k = 8 declared positive | Verified answer, as by the simplicial solve [T] | Verified answer |
+| C11 | Golden run digests of G10 pinned m = 20 and G5 k = 3, bitwise equal natively and under wasm32-wasip1 [T] | Equal |
+
+- **The signs of D are not the inertia of A.** They are those of `Â + δ diag(±1)` by
+  construction, and the record does not report them. C6, the inertia of A, applies to the
+  general indefinite solve that follows after 0.1.0.
+- **Singularity is not hidden.** The regularized matrix is nonsingular even when A is not. The
+  refinement of a consistent b can then converge to one of many solutions, so the stage also
+  refines generic vectors (those of the condition estimate) against Â and refuses when any of
+  them misses the backward error limit. A refinement step contracts the error by about
+  `δ ‖Â⁻¹‖`, so convergence implies `‖Â⁻¹‖` below about `1/δ ≈ 6.7e7` and an RCOND far
+  above 2⁻⁵³; the RCOND threshold of decision 4 is kept, but this check decides first, and a
+  mutation that removes the threshold passes the tests.
+- **Limit.** For the same reason, a nonsingular Â with `‖Â⁻¹‖` beyond about 10⁶ to 10⁷ is
+  refused, not solved: the regularization is too large for it. G10 pinned at m = 10000 still
+  converges in 3 steps ([benchmarks.md](benchmarks.md#direct-solver)).
+- **Pressure level.** A Stokes system without a boundary that fixes the pressure is singular
+  and refused. The physics kind fixes the level itself, by a pinned pressure or a mean-pressure
+  constraint ([ROADMAP, laminar flow](ROADMAP.md#laminar-flow)).
+- **Time.** The file takes 0.2 s natively and 0.6 s under WASI, debug (libtest's own times,
+  same machine as above).
+
 ## 4. Where it lives
 
 | Item | Location | Constraint |
@@ -272,7 +314,7 @@ Decided on 30 November 2026, each as the research run recommended.
 
 1. **THRESH**: adopt LAPACK's 30 for C1, C3, C4 and C5, citing dtest.in. *Decided: yes.*
 2. **CG gate**: C2 with rtol plus C12; C1/C5 only as a cond·η check. *Decided: yes.*
-3. **Componentwise ω**: a gate for direct solvers, report-only for iterative ones. *Decided: yes*, with row nnz + 1 in the guard documented as a CAEKit adaptation.
+3. **Componentwise ω**: a gate for direct solvers, report-only for iterative ones. *Decided: yes*, with row nnz + 1 in the guard documented as a CAEKit adaptation. On 2 December 2026 the maintainer replaced it by the sparse backward error of Arioli, Demmel and Duff (1989), ω = max(ω₁, ω₂), for the reason that row C3 gives; the golden run digests of the simplicial LDLᵀ moved once with the record field `backward_error_omega2`, and with that field removed they are reproduced bitwise.
 4. **Near-singular result (RCOND < ε)**: refuse, or return x with a flag as DGESVX does? *Decided: refuse with no field*, which matches AGENTS.md "never return a field from an unconverged stage". RCOND is that of the equilibrated matrix ([3c](#3c-simplicial-ldl-factorization)).
 5. **Determinism oracle**: SHA-256 golden hashes, bitwise native = WASI, for polynomial and generated problems only. Trigonometric MMS uses a tolerance. *Decided: yes.*
 6. **Symbolic pattern**: structural element graph or numeric nonzeros? *Decided: structural*. It keeps the pattern independent of values and of cancellation, and suits the scaling test. The research run assumed this needed a change to assembly storage; it does not, because `SparseAssembly` already keeps every added position.
@@ -301,8 +343,10 @@ Decided on 30 November 2026, each as the research run recommended.
 2. The direct solver is developed against the suite, in the order of
    [priority 1](ROADMAP.md#1-numerical-core-maturation). The ordering and the symbolic
    analysis pass C7 ([3b](#3b-ordering-and-symbolic-analysis)), and simplicial LDLᵀ passes C1
-   to C5, C8, C10 and C11 ([3c](#3c-simplicial-ldl-factorization)). Pivoting for symmetric indefinite
-   systems is next; C6 runs on its factors.
+   to C5, C8, C10 and C11 ([3c](#3c-simplicial-ldl-factorization)), and the regularized
+   quasidefinite LDLᵀ passes C1 to C3 and C11 on saddle point systems
+   ([3d](#3d-regularized-quasidefinite-ldl-factorization)). LU is next. C6 runs on the factors of
+   the general indefinite solve with pivoting after 0.1.0.
 3. The FE benchmarks of [section 2c](#2c-fe-discretization-benchmarks) beyond the patch
    tests and the G4 nodal order study, and the remaining **[D]** figures (the research
    run's minimum-degree fill and timings), are re-measured when the suite first needs them.

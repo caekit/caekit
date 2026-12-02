@@ -50,6 +50,16 @@ version 1 of the model document keeps its meaning across all of them.
   condition number below 2⁻⁵³ or an inaccurate answer refuses the solve with no field. No
   physics kind uses it yet. `caekit-bench --direct` measures every stage on generated
   matrices.
+- `caekit-numerics`: `SparseAssembly::solve_quasidefinite` and `UnknownSign`, a regularized
+  quasidefinite LDLᵀ for symmetric indefinite systems whose unknowns the caller declares
+  positive or negative, such as saddle point and constraint systems. It refines and judges the
+  answer on the original system, and refuses a singular system even with a consistent
+  right-hand side. No physics kind uses it yet; `caekit-bench --direct` measures it on
+  generated saddle point systems.
+- The direct solves and the conformance criterion C3 use the sparse backward error of
+  Arioli, Demmel and Duff (ω = max(ω₁, ω₂)), so that a homogeneous constraint row no longer
+  pins ω at 1. The optional record fields `backward_error_omega2` and `static_regularization`
+  report its second part and the regularization.
 - `Convergence::new`, and the optional record fields `pivot_breakdown_row`,
   `reciprocal_condition_estimate` and `componentwise_backward_error` of a direct solve in the
   run report and its TypeScript declarations. They are omitted when they do not apply, so

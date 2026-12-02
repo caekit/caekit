@@ -154,12 +154,15 @@ TypeScript declaration `Convergence` of the WebAssembly package give the same.
 | `diagnostic` | Optional: why a stage stopped, when the solver has a reason to give |
 | `pivot_breakdown_row` | Optional, direct solve: the zero-based row of the solved system whose pivot was zero, negative or not finite, in the numbering of the system |
 | `reciprocal_condition_estimate` | Optional, direct solve: the estimated reciprocal condition number in the 1-norm of the equilibrated matrix `S A S`, `S = diag(1/√aᵢᵢ)`; below 2⁻⁵³ the solve is refused |
-| `componentwise_backward_error` | Optional, direct solve: `maxᵢ \|b − A x\|ᵢ / (\|A\| \|x\| + \|b\|)ᵢ` of the returned vector |
+| `componentwise_backward_error` | Optional, direct solve: the sparse backward error ω = max(ω₁, ω₂) of Arioli, Demmel and Duff (1989) of the final iterate. ω₁ is `maxᵢ \|b − A x\|ᵢ / (\|A\| \|x\| + \|b\|)ᵢ` over the rows whose denominator exceeds `τᵢ = 1000 n u (‖Aᵢ‖∞ ‖x‖∞ + \|bᵢ\|)`; ω₂ uses the denominator `(\|A\| \|x\|)ᵢ + ‖Aᵢ‖∞ ‖x‖∞` on the other rows |
+| `backward_error_omega2` | Optional, direct solve: ω₂ alone, 0 when no row falls below `τᵢ` |
+| `static_regularization` | Optional, quasidefinite direct solve: the regularization δ added to the diagonal of the equilibrated matrix with the sign of each unknown; the answer is refined and judged against the unregularized matrix |
 
 The optional fields are omitted when they do not apply, so a stage of the conjugate gradient
 reports exactly the fields it reported before they existed. No stage of a physics kind uses
-the direct solve (`simplicial_ldlt`) yet; [conformance.md](conformance.md#3c-simplicial-ldl-factorization)
-describes it and its acceptance.
+the direct solves (`simplicial_ldlt`, `regularized_quasidefinite_ldlt`) yet;
+[conformance.md](conformance.md#3c-simplicial-ldl-factorization) describes them and their
+acceptance.
 
 The absolute residual tolerance of a stage is in its residual unit. The optional
 `physics.coupling_solver` of the cooling channel takes `relative_residual_tolerance`,

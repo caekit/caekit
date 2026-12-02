@@ -1,6 +1,6 @@
 //! The harness: a solver under test, a suite problem, and the verdict on one run.
 
-use caekit_numerics::{Convergence, LinearSettings, Permutation, StopReason};
+use caekit_numerics::{Convergence, LinearSettings, Permutation, StopReason, UnknownSign};
 
 use crate::criteria::{
     Check, Criterion, LAPACK_EPS, THRESH, componentwise_backward_error, componentwise_ratio,
@@ -145,6 +145,33 @@ impl ConformanceSolver for Ldlt {
                 "1",
             ),
         };
+        Run {
+            breakdown_pivot: convergence.pivot_breakdown_row,
+            x,
+            convergence,
+        }
+    }
+}
+
+/// The regularized quasidefinite LDLᵀ of `caekit-numerics`
+/// ([`caekit_numerics::SparseAssembly::solve_quasidefinite`]) with the signs of the unknowns of
+/// one problem, which the caller must know.
+#[derive(Debug, Clone)]
+pub struct QuasidefiniteLdlt {
+    /// The sign of each unknown; it must have one entry per row of the problem.
+    pub signs: Vec<UnknownSign>,
+}
+
+impl ConformanceSolver for QuasidefiniteLdlt {
+    fn kind(&self) -> SolverKind {
+        SolverKind::Direct
+    }
+
+    fn solve(&self, matrix: &SparseMatrix, rhs: &[f64]) -> Run {
+        let (x, convergence) =
+            matrix
+                .to_assembly()
+                .solve_quasidefinite(rhs, &self.signs, "conformance", "1");
         Run {
             breakdown_pivot: convergence.pivot_breakdown_row,
             x,

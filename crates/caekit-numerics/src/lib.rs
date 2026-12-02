@@ -6,13 +6,15 @@ use serde::{Deserialize, Serialize};
 
 mod direct;
 mod ordering;
+mod quasidefinite;
 mod symbolic;
 
 pub use direct::{
     ACCEPTANCE_THRESHOLD, FactorizationError, LdltFactorization, MAX_REFINEMENT_STEPS,
-    RefinedSolution, UNIT_ROUNDOFF,
+    RefinedSolution, SPARSE_BACKWARD_ERROR_FACTOR, UNIT_ROUNDOFF,
 };
 pub use ordering::{InvalidStructure, Permutation, SymmetricPattern, approximate_minimum_degree};
+pub use quasidefinite::{MAX_REGULARIZED_REFINEMENT_STEPS, STATIC_REGULARIZATION, UnknownSign};
 pub use symbolic::SymbolicFactorization;
 
 /// Stopping settings of the iterative linear solver, read from a model's `linear_solver` object.
@@ -158,12 +160,28 @@ pub struct Convergence {
     /// value below 2⁻⁵³ refuses the solve. The key is omitted from JSON when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reciprocal_condition_estimate: Option<f64>,
-    /// For a direct solve that produced an answer: the componentwise backward error
-    /// `maxᵢ |b − A x|ᵢ / (|A| |x| + |b|)ᵢ` of the final iterate, dimensionless, recomputed
-    /// from every stored entry of the matrix; a row with a zero residual counts 0. The key is
-    /// omitted from JSON when absent or not finite.
+    /// For a direct solve that produced an answer: the sparse backward error `ω = max(ω₁, ω₂)`
+    /// of Arioli, Demmel and Duff (1989) of the final iterate, dimensionless, recomputed from
+    /// every stored entry of the matrix. `ω₁ = maxᵢ |b − A x|ᵢ / (|A| |x| + |b|)ᵢ` over the rows
+    /// whose denominator exceeds `τᵢ = 1000 n u (‖Aᵢ‖∞ ‖x‖∞ + |bᵢ|)`, the componentwise error of
+    /// Oettli and Prager; `ω₂ = maxᵢ |b − A x|ᵢ / ((|A| |x|)ᵢ + ‖Aᵢ‖∞ ‖x‖∞)` over the others.
+    /// A row with a zero residual counts 0. The key is omitted from JSON when absent or not
+    /// finite.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub componentwise_backward_error: Option<f64>,
+    /// For a regularized quasidefinite direct solve whose factorization completed: the static
+    /// regularization δ added to the diagonal of the equilibrated matrix with the sign of each
+    /// unknown, dimensionless ([`SparseAssembly::solve_quasidefinite`]). The answer is refined
+    /// against the unregularized matrix. The key is omitted from JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub static_regularization: Option<f64>,
+    /// For a direct solve that produced an answer: `ω₂` alone, the part of
+    /// `componentwise_backward_error` from the rows whose componentwise denominator is below
+    /// `τᵢ`, 0 when there is none. A positive value means that the backward perturbation of
+    /// those rows also changes entries that are zero in `A`. The key is omitted from JSON when
+    /// absent or not finite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backward_error_omega2: Option<f64>,
 }
 
 impl Convergence {
@@ -184,6 +202,8 @@ impl Convergence {
             pivot_breakdown_row: None,
             reciprocal_condition_estimate: None,
             componentwise_backward_error: None,
+            static_regularization: None,
+            backward_error_omega2: None,
         }
     }
 }

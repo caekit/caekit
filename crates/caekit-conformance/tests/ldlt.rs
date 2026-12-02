@@ -489,22 +489,24 @@ fn natural_order_breaks_down_at_the_predicted_pivot() {
 /// Measured natively on the change that adds this file; the WASI run must give the same, because
 /// the factorization, the solves, the refinement and the estimate use +, −, ×, ÷ and √ only.
 /// A change that moves them records the new values and the reason in docs/conformance.md.
+/// They moved once, when the record gained `backward_error_omega2` (0 on all four runs); with that
+/// field removed, the earlier digests are reproduced bitwise.
 const GOLDEN: [(&str, &str); 4] = [
     (
         "G1 Kuhn k=8 manufactured",
-        "5fee0a8c4c6686a606cc7fe72ef0ada143aa4c25c000f8d223d0c1e1658c5826",
+        "b605a1f2d2f411f1b3bc611834693a0556850f54d0e32cf117c83e78570b358a",
     ),
     (
         "G2 2D k=16",
-        "901a926421659609a2301327f3310ed8ac7d8e93683805e9cc75163370a48803",
+        "070392d34d128a667fb50fcf46a5bd1c755bd7b7f6ddc29b83ba49c5ea1a3552",
     ),
     (
         "G4 elasticity Kuhn k=4 manufactured",
-        "0a9deefa24c70d5f74bc7b33cc5bb76b43a8778f62df75edb490d900f435473e",
+        "a46519d32b49d5bcfb7882bf894a6ea2dd00f9dd9a40e2c6d1ab578d7a5a5563",
     ),
     (
         "G8 scaled Hilbert n=10",
-        "f7fe4ac76f6a76a2a624a3004c25e8e09b50dac4e6fc528169c814684b32bc12",
+        "d0ceee34a62335acd2b385ee409b22da84f7eb06e7daf7704ea7e95b3ceffe3e",
     ),
 ];
 

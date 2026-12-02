@@ -75,7 +75,8 @@ impl RunDigest {
     /// `componentwise_backward_error`) follow a marker byte 2 and their presence bytes, and are
     /// added only when one of them is present, as they are serialized only then. A record
     /// without them, such as one of the conjugate gradient, keeps the digest it had before they
-    /// existed.
+    /// existed. `static_regularization` and `backward_error_omega2` follow, behind the marker bytes 3 and 4,
+    /// each only when present.
     pub fn convergence(&mut self, record: &Convergence) -> &mut Self {
         let stop_reason = match record.stop_reason {
             StopReason::Converged => "converged",
@@ -111,6 +112,16 @@ impl RunDigest {
             }
             self.optional(record.reciprocal_condition_estimate)
                 .optional(record.componentwise_backward_error);
+        }
+        // Added after the fields above, behind its own marker, so that the records of the
+        // simplicial LDLᵀ keep their digests.
+        if let Some(regularization) = record.static_regularization {
+            self.hasher.update([3]);
+            self.value(regularization);
+        }
+        if let Some(omega2) = record.backward_error_omega2 {
+            self.hasher.update([4]);
+            self.value(omega2);
         }
         self
     }

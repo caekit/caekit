@@ -87,26 +87,56 @@ pub fn normwise_backward_error(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f64 {
     }
 }
 
-/// C3, the componentwise backward error `ω = maxᵢ |b − A x|ᵢ / (|A| |x| + |b|)ᵢ` (Oettli and
-/// Prager 1964), with the underflow guard of LAPACK DGERFS.
+/// The factor of `τᵢ`, 1000 as Arioli, Demmel and Duff (1989) propose; the same as
+/// `caekit_numerics::SPARSE_BACKWARD_ERROR_FACTOR`.
+pub const SPARSE_BACKWARD_ERROR_FACTOR: f64 = 1000.0;
+
+/// The denominators of the sparse backward error of Arioli, Demmel and Duff (1989): row i keeps
+/// `(|A| |x| + |b|)ᵢ` (a row of `ω₁`) unless it is positive and at most
+/// `τᵢ = 1000 n ε (‖Aᵢ‖∞ ‖x‖∞ + |bᵢ|)`, with ε = [`LAPACK_EPS`]; then it takes
+/// `(|A| |x|)ᵢ + ‖Aᵢ‖∞ ‖x‖∞` (a row of `ω₂`), and the second vector marks it.
+pub fn sparse_denominators(a: &SparseMatrix, x: &[f64], b: &[f64]) -> (Vec<f64>, Vec<bool>) {
+    let n = a.size();
+    let x_norm = vector_norm_inf(x);
+    let magnitude = a.abs_multiply(x);
+    (0..n)
+        .map(|row| {
+            let row_max = a.row(row).1.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+            let row_norm = row_max * x_norm;
+            let componentwise = magnitude[row] + b[row].abs();
+            let tau =
+                SPARSE_BACKWARD_ERROR_FACTOR * n as f64 * LAPACK_EPS * (row_norm + b[row].abs());
+            if componentwise > 0.0 && componentwise <= tau {
+                (magnitude[row] + row_norm, true)
+            } else {
+                (componentwise, false)
+            }
+        })
+        .unzip()
+}
+
+/// C3, the sparse backward error `ω = max(ω₁, ω₂) = maxᵢ |b − A x|ᵢ / dᵢ` of Arioli, Demmel and
+/// Duff (1989), with the denominators `dᵢ` of [`sparse_denominators`]. On the rows of `ω₁` it is
+/// the componentwise backward error of Oettli and Prager (1964).
 ///
-/// For row i, with `nzᵢ` its number of stored entries plus one, `SAFE1 = nzᵢ · f64::MIN_POSITIVE`
-/// (DLAMCH's safe minimum) and `SAFE2 = SAFE1 / ε` with ε = [`LAPACK_EPS`]: a denominator above
-/// SAFE2 gives `|rᵢ| / denᵢ`, any other gives
-/// `(|rᵢ| + SAFE1) / (denᵢ + SAFE1)`. DGERFS uses `NZ = N + 1` for every row; the row count plus
-/// one is the CAEKit adaptation for sparse rows, documented in docs/conformance.md. A second
-/// adaptation: a row whose residual is exactly 0 gives 0, because it is solved exactly; DGERFS's
-/// guard gives it 1 when its denominator is 0, which would pin ω at 1 for a decoupled row with
-/// zero load.
+/// With the underflow guard of LAPACK DGERFS: for row i, with `nzᵢ` its number of stored entries
+/// plus one, `SAFE1 = nzᵢ · f64::MIN_POSITIVE` (DLAMCH's safe minimum) and `SAFE2 = SAFE1 / ε`
+/// with ε = [`LAPACK_EPS`], a denominator above SAFE2 gives `|rᵢ| / dᵢ`, any other
+/// `(|rᵢ| + SAFE1) / (dᵢ + SAFE1)`. DGERFS uses `NZ = N + 1` for every row; the row count plus
+/// one is the CAEKit adaptation for sparse rows. A row whose residual is exactly 0 gives 0,
+/// because it is solved exactly. The rows of `ω₂` are the CAEKit adaptation decided on
+/// 2 December 2026 (docs/conformance.md, decision 3): with DGERFS's denominator, a row such as a
+/// homogeneous constraint `x_v = 0` gives `ω = 1` for any computed `x_v` of the order of the
+/// rounding, however small the residual.
 pub fn componentwise_backward_error(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f64 {
     let residual = a.residual(x, b);
-    let scale = a.abs_multiply(x);
+    let (denominators, _) = sparse_denominators(a, x, b);
     let mut omega = 0.0_f64;
     for row in 0..a.size() {
         let nz = (a.row(row).0.len() + 1) as f64;
         let safe1 = nz * f64::MIN_POSITIVE;
         let safe2 = safe1 / LAPACK_EPS;
-        let denominator = scale[row] + b[row].abs();
+        let denominator = denominators[row];
         let r = residual[row].abs();
         let ratio = if r == 0.0 {
             0.0
@@ -126,22 +156,20 @@ pub fn componentwise_backward_error(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f
 /// The scaled form of C3 that LAPACK DGET07 uses for its second test, `ω / ((nz+1) ε + (nz+1)
 /// UNFL / max(AXBI, (nz+1) UNFL))`.
 ///
-/// ε is [`LAPACK_EPS`], `UNFL` is `f64::MIN_POSITIVE` and `AXBI` the smallest entry of
-/// `|A| |x| + |b|` (zero entries left out, as the rows they belong to are exact). DGET07 uses N
-/// where this uses `nz`, the largest number of stored entries in a row, for the same reason as
-/// [`componentwise_backward_error`]. A direct solver passes below [`THRESH`]; for an iterative
-/// solver the value is reported only (decision 3).
+/// ε is [`LAPACK_EPS`], `UNFL` is `f64::MIN_POSITIVE` and `AXBI` the smallest positive
+/// denominator of [`sparse_denominators`] (zero entries left out, as the rows they belong to are
+/// exact). DGET07 uses N where this uses `nz`, the largest number of stored entries in a row, for
+/// the same reason as [`componentwise_backward_error`]. A direct solver passes below [`THRESH`];
+/// for an iterative solver the value is reported only (decision 3).
 pub fn componentwise_ratio(a: &SparseMatrix, x: &[f64], b: &[f64], omega: f64) -> f64 {
     let nz1 = (a.max_row_entries() + 1) as f64;
     let unfl = f64::MIN_POSITIVE;
-    let axbi = a
-        .abs_multiply(x)
+    let (denominators, _) = sparse_denominators(a, x, b);
+    let axbi = denominators
         .into_iter()
-        .zip(b)
-        .map(|(scale, b)| scale + b.abs())
         // A zero entry belongs to a row with a zero residual, which ω counts as exact; left in,
         // it would make the unit about 1 and the check vacuous.
-        .filter(|&scale| scale > 0.0)
+        .filter(|&denominator| denominator > 0.0)
         .fold(f64::INFINITY, f64::min);
     omega / (nz1 * LAPACK_EPS + nz1 * unfl / axbi.max(nz1 * unfl))
 }

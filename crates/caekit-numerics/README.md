@@ -19,6 +19,10 @@ It has no dependency on any physics crate:
   `SymmetricPattern`, `Permutation`, `approximate_minimum_degree` and
   `SymbolicFactorization` the structural steps before them. Every result is bitwise
   identical on every platform.
+- `SparseAssembly::solve_quasidefinite` solves a symmetric indefinite system whose unknowns
+  the caller declares positive or negative (`UnknownSign`), such as a saddle point system, by
+  a regularized LDLᵀ refined and judged against the original matrix; it refuses a singular
+  system.
 - `ConstrainedSystem` eliminates prescribed unknowns symmetrically before the solve and
   returns the full vector.
 - `LinearSettings` holds the stopping tolerances and the iteration limit.
