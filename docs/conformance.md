@@ -1,6 +1,7 @@
 # Core conformance suite
 
-> **Status: accepted; the generated tier is implemented for the conjugate gradient.** The
+> **Status: accepted; the generated tier is implemented for the conjugate gradient and for
+> the ordering and symbolic analysis of the direct solver ([3b](#3b-ordering-and-symbolic-analysis)).** The
 > maintainer took the decisions of [section 5](#5-decisions) on 30 November 2026, each as
 > recommended, and they are recorded in
 > [ROADMAP.md, Decisions taken](ROADMAP.md#decisions-taken). The crate
@@ -101,7 +102,10 @@ file named in the last column. The meshes are `generate::mesh::unit_cube`, assem
 
 The minimum-degree fill measured during the research run (SuperLU MMD as a stand-in for
 AMD) depends on whether the assembled 0.0 entries are kept. For G1 at k=16, nnz(L) is
-426479 with the structural pattern and 366602 with the numeric pattern [D].
+426479 with the structural pattern and 366602 with the numeric pattern [D]. CAEKit's own
+approximate minimum degree ordering of the structural pattern gives 404731 entries of L
+below the diagonal, 408106 with the diagonal [T, `ordering`]; the research run did not
+record whether its figure counts the diagonal.
 `SparseAssembly` already stores every added position, including those that accumulate to
 exactly 0.0; only the compressed copy that the conjugate gradient multiplies with skips
 them, which does not change any product (see the rustdoc of `SparseAssembly`). See
@@ -168,6 +172,26 @@ The criteria they need (C1, C3, C4, C5, C6, C8, C9 and C10) are implemented and 
 hand-derived values in `criteria`, and the harness judges a direct solver with
 `SolverKind::Direct` (`harness`).
 
+## 3b. Ordering and symbolic analysis
+
+The first stage of the direct solver, `approximate_minimum_degree` and
+`SymbolicFactorization` of `caekit-numerics`, is checked by C7 and C11 in
+`tests/ordering.rs`. The pattern comes from `SparseAssembly::pattern`, so it is the
+structural pattern of decision 6. The reference is `symbolic::eliminate`, which the
+`symbolic` tests check against a dense elimination and the derived fill of G9.
+
+| Problem | Measured outcome | Test file |
+|---|---|---|
+| G9 arrowhead with the hub first, in the middle and last; path; complete binary tree; each plain and scrambled, n = 1, 7, 64, 200 | The ordering is a bijection; fill 0 and n − 1 entries of L; column counts, elimination tree and fill equal brute-force elimination in the same order [T] | `ordering` |
+| G9 band, w = 2, 3, 10, scrambled | Equal to brute-force elimination in natural and in the computed order; the computed order fills no more than the scrambled natural one. The unscrambled band has no fill, which minimum degree need not reach [T] | `ordering` |
+| G1 and G3 at k = 3, 4, 8; G2 2D k = 16 and 3D k = 6; G4 free stiffness k = 3; G5 KKT k = 3 | Equal to brute-force elimination in both orders; fewer entries of L than the natural order [T] | `ordering` |
+| C11 golden values | Rows, edges, entries of L below the diagonal in natural order and with the ordering, and the SHA-256 of the ordering and column counts, equal natively and under wasm32-wasip1: G1 k = 8: 343, 1854, 16758, 10980; G1 k = 16: 3375, 21014, 759150, 404731; G3 k = 16: 3375, 18270, 734160, 211246; G2 3D k = 16: 4096, 11520, 986895, 285515 [T] | `ordering` |
+
+The file takes 2.0 s natively and 6.9 s under WASI, debug (libtest's own times; Intel Xeon
+2.10 GHz VM, 4 logical CPUs, rustc 1.97.0, Node.js from this environment), within the CI tier of
+[section 2](#2-problem-classes-and-tiers). Its timings and those of larger matrices are in
+[benchmarks.md](benchmarks.md#ordering-and-symbolic-analysis).
+
 ## 4. Where it lives
 
 | Item | Location | Constraint |
@@ -176,7 +200,7 @@ hand-derived values in `criteria`, and the harness judges a direct solver with
 | Mesh conformance (valid blocks pass, single faults fail with the JSON path of the field, no panic) | `tests/mesh_conformance.rs`, the first tests of caekit-mesh. They found that region errors did not name the field, which is fixed. The cell volumes of the valid blocks sum to 1 within a bound derived per mesh (at most 104ε for k ≤ 4; worst measured error 26ε) [T] | Uses `generate::mesh::unit_cube` |
 | Collection matrices | `scripts/fetch-matrices.mjs`: pinned SHA-256 manifest, gitignored cache, loud failure on mismatch; read by `#[ignore]` local tests | run-wasi.mjs preopens only `examples/` and passes no environment [V], so these cannot run in WASI CI unless embedded |
 | Golden hashes | Committed constants next to the test that checks them, each with the rule that it changes only with a stated reason | Bitwise equal natively and under WASI |
-| Matrix-level timings | Local harness in the conformance crate; caekit-bench times only whole models [V] | Speed is compared only after accuracy passes |
+| Matrix-level timings | `caekit-bench --ordering` times the ordering and the symbolic analysis on generated matrices of this crate ([benchmarks.md](benchmarks.md#ordering-and-symbolic-analysis)); the numeric stages follow as they land | Speed is compared only after accuracy passes |
 | Direct-solver stop reasons | A new `StopReason` variant (or stage record) is additive, so update docs/model.md, the TypeScript declarations and CHANGELOG [V]. `harness::Run` already carries the breakdown pivot that C8 checks | Follows the ROADMAP decision on [stage verification records](ROADMAP.md#decisions-taken), which settled the open decision "Convergence of non-iterative stages" |
 
 ## 5. Decisions
@@ -192,7 +216,7 @@ Decided on 30 November 2026, each as the research run recommended.
 7. **Collection matrices**: the CI list in §2b (about 21 matrices). Download at test time only as a pinned cache fill; mirror the CI set as a release asset with CC-BY attribution and a NOTICE; never inside a published crate. *Decided: yes*, once `sparse.tamu.edu` is allowed so the manifest can be computed.
 8. **NAFEMS**: cite test numbers and target values, re-derive geometry, generate our own meshes, copy nothing (NAFEMS reuse terms unknown; FeenoX is GPL). Start with T4 and the patch/Lamé cases; LE1 and LE10 after stress recovery exists. Ask legal about quoting targets. *Decided: this order.*
 9. **Collection results vs roadmap**: the roadmap's CG-agreement criterion covers only CAEKit reference models, and step 5 is decided by script-generated benchmark models. Keep collection matrices informative unless ROADMAP.md is changed. *Decided: no roadmap change now.*
-10. **CI sizes**: fix them only after measuring CAEKit's own AMD fill and WASI time. Start with G1 k ≤ 16 and the §2b CI list. *Decided: measure first.*
+10. **CI sizes**: fix them only after measuring CAEKit's own AMD fill and WASI time. Start with G1 k ≤ 16 and the §2b CI list. *Decided: measure first.* The AMD fill and the WASI time of the ordering at k ≤ 16 are now measured ([3b](#3b-ordering-and-symbolic-analysis)); those of the factorization follow with it.
 11. **ROADMAP licence note**: name SuiteSparse LDL (LGPL-2.1+) next to CSparse. AMD, CAMD and COLAMD are BSD-3; faer 0.24.4 is MIT [V]. *Decided: yes.*
 
 ## 6. Sources
@@ -211,8 +235,9 @@ Decided on 30 November 2026, each as the research run recommended.
 
 1. Collection matrices follow once `sparse.tamu.edu` is reachable, so that the SHA-256
    manifest can be computed (decision 7).
-2. The direct solver is then developed against the suite, in the order of
-   [priority 1](ROADMAP.md#1-numerical-core-maturation). Its rows turn
+2. The direct solver is developed against the suite, in the order of
+   [priority 1](ROADMAP.md#1-numerical-core-maturation). The ordering and the symbolic
+   analysis pass C7 ([3b](#3b-ordering-and-symbolic-analysis)); LDLᵀ is next. Its rows turn
    from honest refusal into verified answers, and C4, C6, C7 and C8 run on its factors.
 3. The FE benchmarks of [section 2c](#2c-fe-discretization-benchmarks) beyond the patch
    tests and the G4 nodal order study, and the remaining **[D]** figures (the research

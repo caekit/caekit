@@ -12,6 +12,11 @@ It has no dependency on any physics crate:
 
 - `SparseAssembly` accumulates a sparse matrix with deterministic row and column order and
   solves it with Jacobi-preconditioned conjugate gradient in binary64.
+- `SymmetricPattern`, `Permutation`, `approximate_minimum_degree` and
+  `SymbolicFactorization` are the structural steps of the sparse direct solver that is being
+  built: the symmetrized pattern of a matrix, a fill-reducing ordering by approximate minimum
+  degree, and the elimination tree and column counts of the factor. They use integer
+  arithmetic only, so their results are identical on every platform.
 - `ConstrainedSystem` eliminates prescribed unknowns symmetrically before the solve and
   returns the full vector.
 - `LinearSettings` holds the stopping tolerances and the iteration limit.

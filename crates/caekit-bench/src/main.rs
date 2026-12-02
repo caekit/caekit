@@ -10,6 +10,11 @@
 //!
 //! Exit code 0 means every model converged, 2 that at least one model stopped without
 //! convergence (its row is still written), and 1 an argument, model or I/O error.
+//!
+//! With `--ordering` it measures the structural steps of the sparse direct solver on generated
+//! matrices instead ([`ordering`]).
+
+mod ordering;
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -19,17 +24,22 @@ use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
 use caekit::{Model, StopReason, solve};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 const USAGE: &str = "Measures the CAEKit reference path on model files
 
 Usage:
   caekit-bench [--repeat N] [--warmup N] [--json] [model.json ...]
+  caekit-bench --ordering [--repeat N] [--warmup N] [--json] [case ...]
 
 Without model files, every .json file in ./examples is measured, in name order.
-  --repeat N   timed repetitions per model (default 20, at least 1)
+  --repeat N   timed repetitions per model or case (default 20, at least 1)
   --warmup N   untimed repetitions before them (default 3)
   --json       write the result document as JSON instead of a Markdown table
+  --ordering   measure the pattern, ordering and symbolic analysis of generated matrices;
+               without case names, every case: g1-k16 g1-k32 g3-k16 g3-k32 g2-3d-k16
+               g2-3d-k32 g4-k16
 
 Build with --release: a debug build measures the debug profile, and the output says so.";
 
@@ -109,6 +119,7 @@ struct Options {
     warmup: usize,
     json: bool,
     child: bool,
+    ordering: bool,
     models: Vec<PathBuf>,
 }
 
@@ -120,6 +131,7 @@ fn parse_args(args: &[OsString]) -> Result<Option<Options>> {
         warmup: DEFAULT_WARMUP,
         json: false,
         child: false,
+        ordering: false,
         models: Vec::new(),
     };
     let mut args = args.iter();
@@ -131,6 +143,7 @@ fn parse_args(args: &[OsString]) -> Result<Option<Options>> {
         match arg {
             "--help" | "-h" => return Ok(None),
             "--json" => options.json = true,
+            "--ordering" => options.ordering = true,
             CHILD_FLAG => options.child = true,
             "--repeat" | "--warmup" => {
                 let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
@@ -157,7 +170,14 @@ fn parse_args(args: &[OsString]) -> Result<Option<Options>> {
         );
     }
     if options.child && options.models.len() != 1 {
-        return Err(format!("{CHILD_FLAG} takes exactly one model file").into());
+        return Err(format!("{CHILD_FLAG} takes exactly one model file or case").into());
+    }
+    if options.ordering {
+        for name in &options.models {
+            if name.to_str().and_then(ordering::case).is_none() {
+                return Err(format!("unknown ordering case {}", name.display()).into());
+            }
+        }
     }
     Ok(Some(options))
 }
@@ -304,10 +324,19 @@ fn environment() -> Environment {
     }
 }
 
-/// Runs one model in a fresh copy of this executable and reads its result line.
-fn measure_in_child(path: &Path, repeat: usize, warmup: usize) -> Result<ModelResult> {
-    let output = Command::new(std::env::current_exe()?)
-        .arg(CHILD_FLAG)
+/// Runs one model or case in a fresh copy of this executable and reads its result line.
+fn measure_in_child<T: DeserializeOwned>(
+    path: &Path,
+    ordering: bool,
+    repeat: usize,
+    warmup: usize,
+) -> Result<T> {
+    let mut command = Command::new(std::env::current_exe()?);
+    command.arg(CHILD_FLAG);
+    if ordering {
+        command.arg("--ordering");
+    }
+    let output = command
         .args([
             "--repeat",
             &repeat.to_string(),
@@ -364,8 +393,21 @@ fn format_mib(bytes: u64) -> String {
     format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
 }
 
-fn markdown(report: &BenchReport) -> String {
-    let env = &report.environment;
+fn format_memory(bytes: Option<u64>) -> String {
+    bytes.map_or_else(|| "not measured on this OS".to_owned(), format_mib)
+}
+
+/// The median and, in brackets, the minimum of a timing.
+fn format_timing(timing: &Timing) -> String {
+    format!(
+        "{} ({})",
+        format_seconds(timing.median_s),
+        format_seconds(timing.min_s)
+    )
+}
+
+/// The first line of a Markdown result: the version, the profile and the environment.
+fn environment_line(env: &Environment) -> String {
     let mut out = String::new();
     out.push_str(&format!(
         "caekit-bench {} · {} profile · {} · {} {}",
@@ -380,6 +422,11 @@ fn markdown(report: &BenchReport) -> String {
     if let Some(cpus) = env.available_cpus {
         out.push_str(&format!(" · {cpus} logical CPUs available, 1 used"));
     }
+    out
+}
+
+fn markdown(report: &BenchReport) -> String {
+    let mut out = environment_line(&report.environment);
     out.push_str(&format!(
         "\n{} timed repetitions after {} warm-up runs per model, each model in its own process. Times are medians; the minimum follows in brackets.\n\n",
         report.repeat, report.warmup
@@ -387,25 +434,13 @@ fn markdown(report: &BenchReport) -> String {
     out.push_str("| Model | Parse and validate | Solve | Write report | Iterations per stage | Peak resident memory of the process |\n");
     out.push_str("| --- | --- | --- | --- | --- | --- |\n");
     for model in &report.models {
-        let times: Vec<String> = model
-            .timings
-            .iter()
-            .map(|timing| {
-                format!(
-                    "{} ({})",
-                    format_seconds(timing.median_s),
-                    format_seconds(timing.min_s)
-                )
-            })
-            .collect();
+        let times: Vec<String> = model.timings.iter().map(format_timing).collect();
         let stages: Vec<String> = model
             .stages
             .iter()
             .map(|stage| format!("{} {}", stage.stage, stage.iterations))
             .collect();
-        let memory = model
-            .peak_rss_bytes
-            .map_or_else(|| "not measured on this OS".to_owned(), format_mib);
+        let memory = format_memory(model.peak_rss_bytes);
         let name = Path::new(&model.model).file_name().map_or_else(
             || model.model.clone(),
             |name| name.to_string_lossy().into_owned(),
@@ -432,6 +467,9 @@ fn run() -> Result<ExitCode> {
         println!("{USAGE}");
         return Ok(ExitCode::SUCCESS);
     };
+    if options.ordering {
+        return run_ordering(options);
+    }
     if options.child {
         let result = measure(&options.models[0], options.repeat, options.warmup)?;
         println!("{}", serde_json::to_string(&result)?);
@@ -442,9 +480,14 @@ fn run() -> Result<ExitCode> {
     } else {
         options.models
     };
-    let mut results = Vec::with_capacity(models.len());
+    let mut results: Vec<ModelResult> = Vec::with_capacity(models.len());
     for path in &models {
-        results.push(measure_in_child(path, options.repeat, options.warmup)?);
+        results.push(measure_in_child(
+            path,
+            false,
+            options.repeat,
+            options.warmup,
+        )?);
     }
     let converged = results
         .iter()
@@ -464,6 +507,46 @@ fn run() -> Result<ExitCode> {
     if !converged {
         eprintln!("caekit-bench: at least one model stopped without convergence");
         return Ok(ExitCode::from(2));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_ordering(options: Options) -> Result<ExitCode> {
+    let case = |name: &PathBuf| {
+        name.to_str()
+            .and_then(ordering::case)
+            .expect("parse_args accepts only known case names")
+    };
+    if options.child {
+        let result = ordering::measure(case(&options.models[0]), options.repeat, options.warmup)?;
+        println!("{}", serde_json::to_string(&result)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let cases: Vec<&ordering::Case> = if options.models.is_empty() {
+        ordering::CASES.iter().collect()
+    } else {
+        options.models.iter().map(case).collect()
+    };
+    let mut results = Vec::with_capacity(cases.len());
+    for case in cases {
+        results.push(measure_in_child(
+            Path::new(case.id),
+            true,
+            options.repeat,
+            options.warmup,
+        )?);
+    }
+    let report = ordering::OrderingReport {
+        schema_version: ordering::ORDERING_SCHEMA_VERSION,
+        environment: environment(),
+        repeat: options.repeat,
+        warmup: options.warmup,
+        cases: results,
+    };
+    if options.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print!("{}", ordering::markdown(&report));
     }
     Ok(ExitCode::SUCCESS)
 }

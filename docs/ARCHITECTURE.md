@@ -53,7 +53,7 @@ caekit-mesh, caekit-numerics and caekit-types.
 | `caekit-mechanics` | mesh, numerics, types | Axial bar, three-dimensional elasticity, thermal expansion from nodal temperatures | crates.io |
 | `caekit` | all of the above | `Model`, `Physics`, `solve`, `RunReport`, and the coupled cases in `caekit::physics` | crates.io |
 | `caekit-cli` | `caekit` | The `caekit` executable: arguments, file I/O, exit codes | crates.io, GitHub Releases |
-| `caekit-bench` | `caekit` | The benchmark harness: wall time, iterations and peak memory of the reference path ([benchmarks.md](benchmarks.md)) | Not published |
+| `caekit-bench` | `caekit`; `caekit-conformance` and `caekit-numerics` for `--ordering` | The benchmark harness: wall time, iterations and peak memory of the reference path, and of the ordering and symbolic analysis on generated matrices ([benchmarks.md](benchmarks.md)) | Not published |
 | `caekit-conformance` | mesh, numerics, types | The conformance suite of the core layer: acceptance criteria, generated problems and the harness that judges a solver run against the original matrix ([conformance.md](conformance.md)) | Not published |
 | `caekit-py` | `caekit` | The Python package `caekit` (PyO3, abi3) | PyPI |
 | `caekit-wasm` | `caekit` | The npm package `caekit-wasm` (wasm-bindgen) and its TypeScript declarations | npm |

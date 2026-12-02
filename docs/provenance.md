@@ -51,3 +51,13 @@
   with Haynsworth's inertia additivity for the saddle-point family, Weyl's eigenvalue
   inequality and Friedrichs' inequality for the eigenvalue bounds, and LAPACK's first-max
   pivot convention (`IDAMAX`). Each derivation is in the rustdoc of the generator.
+- The fill-reducing ordering of `caekit-numerics` implements the approximate minimum degree
+  algorithm of P. R. Amestoy, T. A. Davis and I. S. Duff, "An approximate minimum degree
+  ordering algorithm", SIAM J. Matrix Anal. Appl. 17(4), 886–905, 1996: the quotient graph,
+  element and aggressive absorption, mass elimination, supervariables and the approximate
+  external degree. Its symbolic analysis builds the elimination tree with Liu's
+  path-compressed algorithm and counts the entries of L along the row subtrees, as
+  J. W. H. Liu, "The role of elimination trees in sparse factorization", SIAM J. Matrix Anal.
+  Appl. 11(1), 134–172, 1990, describes. Both are written from these papers; no code is
+  copied from the AMD package (BSD-3-Clause) or from CSparse and LDL (LGPL-2.1+) of
+  SuiteSparse.

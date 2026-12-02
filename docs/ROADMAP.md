@@ -146,7 +146,9 @@ symmetric positive definite systems. The release capabilities need more. In orde
    a verified answer or an honest refusal, never a wrong one
    ([accepted; its generated tier runs for the conjugate gradient](conformance.md)).
 2. **An in-house sparse direct solver** ([decided](#decisions-taken)), built in this order:
-   1. Fill-reducing ordering (approximate minimum degree) and symbolic analysis.
+   1. Fill-reducing ordering (approximate minimum degree) and symbolic analysis
+      ([done](conformance.md#3b-ordering-and-symbolic-analysis): checked by C7 against
+      brute-force elimination and [benchmarked](benchmarks.md#ordering-and-symbolic-analysis)).
    2. Simplicial LDLᵀ for symmetric positive definite systems: elasticity, conduction,
       electrostatics and the shifted systems of the eigen solver.
    3. Pivoting for symmetric indefinite systems: the Stokes saddle point of laminar flow,

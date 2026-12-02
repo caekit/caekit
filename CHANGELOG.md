@@ -36,6 +36,12 @@ version 1 of the model document keeps its meaning across all of them.
   wall time of parsing, solving and writing the report, the iterations of each stage, the
   peak resident memory of the process on Linux and the environment, and it rejects a run whose report differs between
   repetitions. The method and the first results are in `docs/benchmarks.md`.
+- `caekit-numerics`: the structural steps of a sparse direct solver. `SymmetricPattern`
+  (also from `SparseAssembly::pattern`) holds the symmetrized structural pattern,
+  `approximate_minimum_degree` computes a fill-reducing `Permutation`, and
+  `SymbolicFactorization` gives the elimination tree and the column counts of the factor.
+  They use integer arithmetic only and are bitwise identical natively and under WASI.
+  `caekit-bench --ordering` measures them on generated matrices.
 - `caekit-conformance`, an unpublished conformance suite of the core layer. It judges every
   solver run on a generated problem from the original matrix as a verified answer, an
   honest refusal or a wrong answer, with acceptance ratios taken from the LAPACK test

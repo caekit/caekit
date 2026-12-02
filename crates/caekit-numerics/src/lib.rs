@@ -4,6 +4,12 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+mod ordering;
+mod symbolic;
+
+pub use ordering::{InvalidStructure, Permutation, SymmetricPattern, approximate_minimum_degree};
+pub use symbolic::SymbolicFactorization;
+
 /// Stopping settings of the iterative linear solver, read from a model's `linear_solver` object.
 ///
 /// A solve converges when the 2-norm of its residual is at most
@@ -165,6 +171,26 @@ impl SparseAssembly {
             return;
         }
         *self.rows[row].entry(column).or_default() += entry;
+    }
+
+    /// The symmetrized structural pattern of the assembled positions: every position passed to
+    /// [`SparseAssembly::add`] with an index in range, including those whose value accumulated
+    /// to exactly 0.0.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidStructure::InvalidAssembly`] when an earlier `add` named an index out of range.
+    pub fn pattern(&self) -> Result<SymmetricPattern, InvalidStructure> {
+        if self.invalid {
+            return Err(InvalidStructure::InvalidAssembly);
+        }
+        SymmetricPattern::from_positions(
+            self.rows.len(),
+            self.rows
+                .iter()
+                .enumerate()
+                .flat_map(|(row, entries)| entries.keys().map(move |&column| (row, column))),
+        )
     }
 
     /// Invalid indices, dimensions or settings produce a numerical breakdown at iteration zero.

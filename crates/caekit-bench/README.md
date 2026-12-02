@@ -9,7 +9,11 @@ It is a development tool and is not published. Run it from the repository root:
 
 ```sh
 cargo run --release --locked -p caekit-bench
+cargo run --release --locked -p caekit-bench -- --ordering
 ```
+
+With `--ordering` it measures the pattern, the fill-reducing ordering and the symbolic
+analysis of the sparse direct solver on generated matrices of the conformance suite.
 
 [docs/benchmarks.md](https://github.com/caekit/caekit/blob/master/docs/benchmarks.md)
 describes the options, the method and the recorded results.

@@ -38,6 +38,8 @@ name = "caekit-bench"
 version = "0.1.0"
 dependencies = [
  "caekit",
+ "caekit-conformance",
+ "caekit-numerics",
  "serde",
  "serde_json",
 ]
