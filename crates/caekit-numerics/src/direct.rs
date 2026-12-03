@@ -43,6 +43,22 @@ pub enum FactorizationError {
         /// The pivot value.
         pivot: f64,
     },
+    /// An LU column had no nonzero pivot candidate: in exact arithmetic its column, after the
+    /// columns before it in the elimination order, is linearly dependent on them, or the
+    /// candidates cancelled to exactly zero.
+    ColumnBreakdown {
+        /// Zero-based position of the column in the elimination order.
+        position: usize,
+        /// Zero-based column of the original matrix.
+        column: usize,
+    },
+    /// An LU column grew to a value that is not finite.
+    Growth {
+        /// Zero-based position of the column in the elimination order.
+        position: usize,
+        /// Zero-based column of the original matrix.
+        column: usize,
+    },
 }
 
 impl fmt::Display for FactorizationError {
@@ -58,6 +74,16 @@ impl fmt::Display for FactorizationError {
                 f,
                 "pivot {position} of the elimination, row {row}, is {pivot:e}; the matrix is not \
                  positive definite to working precision"
+            ),
+            Self::ColumnBreakdown { position, column } => write!(
+                f,
+                "column {column}, eliminated at position {position}, has no nonzero pivot \
+                 candidate; the matrix is singular"
+            ),
+            Self::Growth { position, column } => write!(
+                f,
+                "column {column}, eliminated at position {position}, grew to a value that is not \
+                 finite"
             ),
         }
     }
@@ -610,17 +636,19 @@ impl LdltFactorization {
             }
             Some(y)
         };
-        estimate_inverse_norm_one(self.diagonal.len(), &solve)
+        estimate_inverse_norm_one(self.diagonal.len(), &solve, &solve)
             .expect("every vector has one entry per row, so every solve succeeds")
     }
 }
 
-/// Higham's (1988) method (LAPACK DLACN2) for a symmetric matrix of size `n` whose
-/// inverse is applied by `solve`; see [`LdltFactorization::inverse_norm_one_estimate`]. `None`
-/// as soon as a solve returns `None`.
+/// Higham's (1988) method (LAPACK DLACN2) for a matrix of size `n` whose inverse is applied by
+/// `solve` and the inverse of its transpose by `solve_transpose`; see
+/// [`LdltFactorization::inverse_norm_one_estimate`]. A symmetric matrix passes the same solve
+/// twice. `None` as soon as a solve returns `None`.
 pub(crate) fn estimate_inverse_norm_one(
     n: usize,
     solve: &dyn Fn(&[f64]) -> Option<Vec<f64>>,
+    solve_transpose: &dyn Fn(&[f64]) -> Option<Vec<f64>>,
 ) -> Option<f64> {
     if n == 0 {
         return Some(0.0);
@@ -633,7 +661,7 @@ pub(crate) fn estimate_inverse_norm_one(
     let mut estimate = norm_one(&y);
     if n > 1 {
         let mut signs: Vec<f64> = y.iter().copied().map(sign).collect();
-        let mut z = solve(&signs)?;
+        let mut z = solve_transpose(&signs)?;
         // Higham (1988), as LAPACK DLACN2: the first pass always moves to a
         // unit vector, because a constant z passes the convergence test at x = e/n.
         for pass in 0..4 {
@@ -662,7 +690,7 @@ pub(crate) fn estimate_inverse_norm_one(
             if pass == 3 {
                 break;
             }
-            z = solve(&signs)?;
+            z = solve_transpose(&signs)?;
         }
     }
     // Higham's extra vector with alternating signs and growing size guards against the

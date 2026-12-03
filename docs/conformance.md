@@ -2,8 +2,9 @@
 
 > **Status: accepted; the generated tier is implemented for the conjugate gradient, for the
 > ordering and symbolic analysis of the direct solver ([3b](#3b-ordering-and-symbolic-analysis)),
-> its simplicial LDLᵀ ([3c](#3c-simplicial-ldl-factorization)) and its regularized
-> quasidefinite LDLᵀ ([3d](#3d-regularized-quasidefinite-ldl-factorization)).** The
+> its simplicial LDLᵀ ([3c](#3c-simplicial-ldl-factorization)), its regularized
+> quasidefinite LDLᵀ ([3d](#3d-regularized-quasidefinite-ldl-factorization)) and its sparse LU
+> ([3e](#3e-sparse-lu-factorization)).** The
 > maintainer took the decisions of [section 5](#5-decisions) on 30 November 2026, each as
 > recommended, and they are recorded in
 > [ROADMAP.md, Decisions taken](ROADMAP.md#decisions-taken). The crate
@@ -101,6 +102,7 @@ file named in the last column. The meshes are `generate::mesh::unit_cube`, assem
 | G7 | Singular | Neumann Laplacian of a path and of G1 (null space = constants); free elasticity (null space = the 6 rigid-body modes, exactly 6 on a face-connected mesh); an empty row and column; zeroed columns after LAPACK types 5–7, kept as stored 0.0 | K·1 = 0 and K·r = 0 within derived rounding bounds; a uniform extension is not in the null space [T]. Predicted C8 indices j, 0, n−1 and ⌊n/2⌋ confirmed by elimination without pivoting [T] | `singular`, `elasticity` |
 | G8 | Accuracy traps | Wilkinson matrix; scaled integer Hilbert H′ = lcm(1..2n−1)·H, exact for n ≤ 20; power-of-two scaling SAS; the 2×2 matrices of section 3 | Wilkinson: growth exactly 2^(n−1) with LAPACK's first-max tie-break, and with x* = ones partial pivoting returns an error of exactly 1.0 for every n ≥ 55, with every pivot nonzero, so nothing warns [T]. Hilbert: exact ‖H′⁻¹‖∞ from the closed-form inverse, verified in i128 for n ≤ 18, and RCOND for n ≤ 20 [T]. The badly scaled 2×2 has an exact inverse, and its forward check fails when its ‖A⁻¹‖∞ is understated by 1 % [T]. SAS: Jacobi-PCG iterates are bitwise S⁻¹x up to the first restart [T] | `traps` |
 | G10 | Saddle point (Stokes analogue) | 1D: m interior velocities with K = tridiag(−1, 2, −1), and pressures on the cells with the divergence B, (Bu)_c = u_c − u_(c−1); `enclosed` keeps all m + 1 pressures, `pinned` removes the last. Integer entries and answer | Bᵀ1 = 0 and B of full column rank, so the enclosed null space is exactly (0, 1) and its inertia (m, m, 1); pinned, B′ is unit lower bidiagonal and the inertia (m, m, 0), by Haynsworth's additivity [derived in the generator] | `quasidefinite` |
+| G11 | Saddle point with convection (Oseen analogue) | G10 with the velocity block `K + γ tridiag(−1, 0, 1)`, nonsymmetric for γ ≠ 0, integer entries and answer; `oseen_pinned` and `oseen_enclosed` | The symmetric part of the velocity block is K, positive definite, so pinned is nonsingular and enclosed has the null space (0, 1) [derived in the generator] | `lu` |
 | G9 | Ordering | Arrowhead, path, complete binary tree and band patterns, diagonally dominant, under a fixed scramble i ↦ (a·i + c) mod n | Zero fill with the hub last, (n−1)(n−2)/2 with the hub first; zero fill for trees eliminated leaves first; L equal to the band for a band in natural order; the scramble undone recovers zero fill [T] | `symbolic`, `harness` |
 
 The minimum-degree fill measured during the research run (SuperLU MMD as a stand-in for
@@ -319,6 +321,61 @@ are themselves refined against Â. The harness runs it as
 - **Time.** The file takes 0.2 s natively and 0.6 s under WASI, debug (libtest's own times,
   same machine as above).
 
+## 3e. Sparse LU factorization
+
+`SparseAssembly::solve_lu` of `caekit-numerics` solves a square, possibly nonsymmetric
+system ([decided](ROADMAP.md#decisions-taken)). It equilibrates `Â = R A C` with powers of
+two, orders the columns by approximate minimum degree on the pattern of `AᵀA`, factors
+`P Â Q = L U` left-looking (Gilbert and Peierls 1988) with threshold partial pivoting by
+rows, τ = 2⁻³ with preference for the original diagonal and ties to the smallest row, and
+refines against the original A by the DGERFS rule. It accepts the answer on the original A
+and b (sparse backward error, residual threshold, C1, C2), then applies a singularity test
+and RCOND ≥ ε. The harness runs it as `harness::Lu` in that order and in the natural order;
+the tests are in `tests/lu.rs`.
+
+| Problem | Measured outcome | Suite verdict |
+|---|---|---|
+| G1 and G3 k = 4, 8; G2 1D k = 8, 2D k = 16, 3D k = 8; G4 k = 4; G6 1D (cells 50, 200; w up to 1000) and 3D k = 4 (s = 1, 10, 100); G9 at n = 7, 64; scaled Hilbert n = 4 to 10; all six 2×2 of G8, the indefinite, saddle and nonsymmetric ones included; G5 KKT k = 2, 3; G10 pinned and G11 pinned (γ = 1, 5) at m = 5, 20, 100; Wilkinson n = 20; each in both orders | Converged; C1, C2, C3, C12 and C5 where RCOND is exact, by the harness; C4 in the LU form of DGET01 on `R A C` below THRESH wherever its reference product costs at most 4·10⁵ products; C10 on the refinement; ω equal to the harness's own [T] | Verified answer |
+| G7 path Neumann k = 4, 8 | A column without a pivot, k − 1, in both orders [T] | Refusal |
+| G7 Kuhn Neumann k = 4 | Every column pivoted, refused by the singularity test [T] | Refusal |
+| G10 and G11 enclosed, m = 5, 20, 100, consistent and inconsistent b; G5 with a duplicated constraint | Refused, by a column without a pivot or by the singularity test [T] | Refusal |
+| Scaled Hilbert n = 12, 14; Wilkinson n = 54, 55, 60 | Refused by the singularity test [T]. The simplicial LDLᵀ solves Hilbert n = 12, whose RCOND is 1.11e-16: the LU's test is more cautious there. Wilkinson's growth `2^(n−1)` makes β exceed the smallest singular value of the factors | Refusal |
+| The 5 × 5 positive semidefinite block of the 2.3 review | Refused [T] | Refusal |
+| C8 in natural order: the G7 empty rows, zeroed columns and singular 2×2 of section 3c | The first column without a pivot is the predicted index [T] | Refusal at the right column |
+| The singularity test at its boundary: block-diagonal matrices of `[[1, 1], [1, 1 + j·2⁻⁵²]]`, whose smallest singular value σ and whose β are known in closed form, from σ = β/4 to 25β | β equals its derived value `γ₂ (2 + ε_max)`; σ ≤ β is refused and σ > 3β accepted; between β and 3β the verdict follows σ̂ ≤ 2β. After the 8 steps, `σ̂/σ` is 1 to six digits when the two smallest singular values differ by 1.5 times or more, and 1.0079, 1.0146 and 1.0215 for clusters 1 %, 2 % and 10 % apart [T; ratios T, read] | Verified answer; refusal |
+| Agreement with the simplicial LDLᵀ on the symmetric positive definite must-solve problems with a known ‖A⁻¹‖∞ | Within the exact bound of section 3c on all of them [T] | Agree |
+| C11 | Golden run digests of G6 3D k = 4 s = 10, G11 pinned m = 20 γ = 5 and G5 KKT k = 3, bitwise equal natively and under wasm32-wasip1 [T] | Equal |
+
+- **The singularity test.** The computed factors are exact for `P Â Q + E` with
+  `|E| ≤ γₘ |L||U|` (Higham 2002, theorem 9.3, with m the largest number of entries in a row
+  of L), so `‖E‖₂ ≤ β = γₘ √(‖|L||U|‖₁ ‖|L||U|‖∞)`. If A is singular, `σ_min(L U) ≤ β`. The
+  estimate σ̂ comes from 8 steps of inverse iteration with `(LU)⁻ᵀ(LU)⁻¹` from a fixed vector;
+  it is always at least `σ_min(L U)`, so a matrix with `σ_min(Â) > 3β` is never refused
+  (σ̂ > 2β). A singular matrix is refused once the iteration has converged. That it has
+  converged after 8 steps is not proven: the boundary cases above measure it, and a start
+  vector with a much smaller component along the smallest singular vector would need more
+  steps. The maintainer approved the band 2β on this condition.
+- **Gates that decide nothing in the suite.** A factorization that completes on a singular
+  matrix does so because rounding left a small pivot, so the matrix is numerically nonsingular,
+  the refined answer is large and its backward error small: the sparse backward error and C1,
+  C2 accept it, and the singularity test refuses it. A mutation that removes the backward
+  error gate passes the tests. The gates are kept, as the acceptance on the original system
+  that every direct solve applies, and the RCOND threshold of decision 4 likewise.
+- **C8 for LU.** With the natural column order, a column without a pivot is the first column
+  of A that is linearly dependent on the columns before it, in exact arithmetic when every
+  operation is exact; it is reported in `pivot_breakdown_column`. For the G7 problems it is
+  the predicted index. Where rounding leaves a small pivot instead, the singularity test
+  refuses without an index.
+- **Limits.** The fill depends on the values through the pivots; the approximate minimum
+  degree order of `AᵀA` does not see them. The factorization takes about ten times as long
+  as the simplicial LDLᵀ on the same symmetric positive definite matrix
+  ([benchmarks.md](benchmarks.md#direct-solver)), so the symmetric capabilities keep the
+  LDLᵀ. τ = 2⁻³ allows a growth of up to 9 per step; large growth is refused, not solved, as
+  Wilkinson's matrix shows. The singularity test refuses some nonsingular systems near
+  `σ_min(Â) ≈ β`, such as the scaled Hilbert matrix n = 12.
+- **Time.** The file takes 1.6 s natively and 4.0 s under WASI, debug (libtest's own times,
+  same machine as above).
+
 ## 4. Where it lives
 
 | Item | Location | Constraint |
@@ -367,8 +424,9 @@ Decided on 30 November 2026, each as the research run recommended.
    analysis pass C7 ([3b](#3b-ordering-and-symbolic-analysis)), and simplicial LDLᵀ passes C1
    to C5, C8, C10 and C11 ([3c](#3c-simplicial-ldl-factorization)), and the regularized
    quasidefinite LDLᵀ passes C1 to C3 and C11 on saddle point systems
-   ([3d](#3d-regularized-quasidefinite-ldl-factorization)). LU is next. C6 runs on the factors of
-   the general indefinite solve with pivoting after 0.1.0.
+   ([3d](#3d-regularized-quasidefinite-ldl-factorization)), and the sparse LU passes C1 to C4,
+   C8, C10 and C11 ([3e](#3e-sparse-lu-factorization)). The supernodal stage waits for the
+   benchmarks. C6 runs on the factors of the general indefinite solve with pivoting after 0.1.0.
 3. The FE benchmarks of [section 2c](#2c-fe-discretization-benchmarks) beyond the patch
    tests and the G4 nodal order study, and the remaining **[D]** figures (the research
    run's minimum-degree fill and timings), are re-measured when the suite first needs them.

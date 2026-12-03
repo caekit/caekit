@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 mod direct;
+mod lu;
 mod ordering;
 mod quasidefinite;
 mod symbolic;
@@ -13,6 +14,7 @@ pub use direct::{
     ACCEPTANCE_THRESHOLD, FactorizationError, LdltFactorization, MAX_REFINEMENT_STEPS,
     RefinedSolution, SPARSE_BACKWARD_ERROR_FACTOR, UNIT_ROUNDOFF,
 };
+pub use lu::{LU_SINGULARITY_BAND, LU_SINGULARITY_ITERATIONS, LuFactorization, PIVOT_THRESHOLD};
 pub use ordering::{InvalidStructure, Permutation, SymmetricPattern, approximate_minimum_degree};
 pub use quasidefinite::{
     MAX_REGULARIZED_REFINEMENT_STEPS, SINGULARITY_GROWTH_LIMIT, SINGULARITY_ITERATIONS,
@@ -189,6 +191,18 @@ pub struct Convergence {
     /// absent or not finite.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backward_error_omega2: Option<f64>,
+    /// For an LU solve that stopped at a column without a nonzero pivot candidate: the
+    /// zero-based column of the solved system, in its numbering. In the natural column order it
+    /// is the first column that is linearly dependent on the columns before it. The key is
+    /// omitted from JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot_breakdown_column: Option<usize>,
+    /// For an LU solve whose factorization completed: the reciprocal pivot growth of LAPACK
+    /// DGESVX, `minⱼ maxᵢ|(P Â Q)ᵢⱼ| / maxᵢ|Uᵢⱼ|` on the equilibrated matrix, dimensionless; below
+    /// 1 when elimination grew the entries. Report-only: it explains an inaccurate factor and
+    /// does not decide convergence. The key is omitted from JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reciprocal_pivot_growth: Option<f64>,
 }
 
 impl Convergence {
@@ -211,6 +225,8 @@ impl Convergence {
             componentwise_backward_error: None,
             static_regularization: None,
             backward_error_omega2: None,
+            pivot_breakdown_column: None,
+            reciprocal_pivot_growth: None,
         }
     }
 }

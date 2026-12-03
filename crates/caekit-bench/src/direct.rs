@@ -7,14 +7,16 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
+use caekit_conformance::generate::convection::convection_diffusion_cube;
 use caekit_conformance::generate::cube::{CubeFamily, dirichlet_laplacian};
 use caekit_conformance::generate::elasticity::{DirichletCube, Lame};
 use caekit_conformance::generate::kkt::lagrange_dirichlet;
 use caekit_conformance::generate::kronecker::{Dimension, laplacian};
-use caekit_conformance::generate::stokes::pinned;
+use caekit_conformance::generate::stokes::{oseen_pinned, pinned};
 use caekit_conformance::matrix::SparseMatrix;
 use caekit_numerics::{
-    LdltFactorization, StopReason, SymbolicFactorization, UnknownSign, approximate_minimum_degree,
+    LdltFactorization, LuFactorization, StopReason, SymbolicFactorization, UnknownSign,
+    approximate_minimum_degree,
 };
 use serde::{Deserialize, Serialize};
 
@@ -38,13 +40,30 @@ pub struct Built {
     /// `None` for a symmetric positive definite case, solved by `solve_direct`; the signs for a
     /// saddle point case, solved by `solve_quasidefinite`.
     signs: Option<Vec<UnknownSign>>,
+    /// Solved by `solve_lu` instead, whatever the matrix.
+    lu: bool,
 }
 
 fn spd(matrix: SparseMatrix) -> Built {
     Built {
         matrix,
         signs: None,
+        lu: false,
     }
+}
+
+fn lu(matrix: SparseMatrix) -> Built {
+    Built {
+        matrix,
+        signs: None,
+        lu: true,
+    }
+}
+
+fn convection_cube(k: usize, s: f64) -> SparseMatrix {
+    convection_diffusion_cube(k, 1.0, [s, 0.5 * s, 0.25 * s])
+        .expect("the case sizes lie within the generator's range")
+        .matrix
 }
 
 fn kkt(k: usize) -> Built {
@@ -62,6 +81,7 @@ fn kkt(k: usize) -> Built {
     Built {
         matrix: kkt.problem.matrix,
         signs: Some(signs),
+        lu: false,
     }
 }
 
@@ -70,6 +90,7 @@ fn stokes(m: usize) -> Built {
     Built {
         matrix: stokes.problem.matrix,
         signs: Some(stokes.signs),
+        lu: false,
     }
 }
 
@@ -95,7 +116,7 @@ fn stiffness(k: usize) -> SparseMatrix {
 /// at two sizes, all with every boundary vertex fixed, so symmetric positive definite. They
 /// are the generated families of docs/conformance.md whose patterns are those of the scalar and
 /// vector problems of the release capabilities.
-pub const CASES: [Case; 11] = [
+pub const CASES: [Case; 15] = [
     Case {
         id: "g1-k16",
         description: "G1 Kuhn Laplacian, k = 16",
@@ -151,6 +172,26 @@ pub const CASES: [Case; 11] = [
         description: "G10 pinned Stokes analogue, m = 10000, quasidefinite",
         build: || stokes(10_000),
     },
+    Case {
+        id: "g1-k16-lu",
+        description: "G1 Kuhn Laplacian, k = 16, LU",
+        build: || lu(cube(CubeFamily::Kuhn, 16)),
+    },
+    Case {
+        id: "g5-k12-lu",
+        description: "G5 KKT, k = 12, LU",
+        build: || lu(kkt(12).matrix),
+    },
+    Case {
+        id: "g6-3d-k16",
+        description: "G6 convection-diffusion, k = 16, s = 10, LU",
+        build: || lu(convection_cube(16, 10.0)),
+    },
+    Case {
+        id: "g11-m10000",
+        description: "G11 pinned Oseen analogue, m = 10000, γ = 5, LU",
+        build: || lu(oseen_pinned(10_000, 5).expect("m > 0").problem.matrix),
+    },
 ];
 
 /// Finds a case by its identifier.
@@ -198,7 +239,10 @@ pub struct CaseResult {
 /// The right-hand side is `A 1`, so the solve has a known answer; every repetition must give the
 /// same ordering, factor and answer, and `solve_direct` must converge.
 pub fn measure(case: &Case, repeat: usize, warmup: usize) -> Result<CaseResult> {
-    let Built { matrix, signs } = (case.build)();
+    let Built { matrix, signs, lu } = (case.build)();
+    if lu {
+        return measure_lu(case, &matrix, repeat, warmup);
+    }
     if let Some(signs) = signs {
         return measure_quasidefinite(case, &matrix, &signs, repeat, warmup);
     }
@@ -283,6 +327,92 @@ const STEPS: [&str; 6] = [
     "refine",
     "solve_direct",
 ];
+
+/// The timed steps of an LU case: the column order (the pattern of `AᵀA` and its approximate
+/// minimum degree order), the factorization, the refined solve and the whole `solve_lu`.
+const LU_STEPS: [&str; 4] = ["order", "factor", "refine", "solve_lu"];
+
+/// Measures one LU case: the right-hand side is `A 1`, every repetition must give the same
+/// factors and answer, and the solve must converge. The entries reported are those of L below
+/// and of U above their diagonals.
+fn measure_lu(
+    case: &Case,
+    matrix: &SparseMatrix,
+    repeat: usize,
+    warmup: usize,
+) -> Result<CaseResult> {
+    let rhs = matrix.multiply(&vec![1.0; matrix.size()]);
+    let mut first: Option<(LuFactorization, Vec<f64>)> = None;
+    let mut samples: [Vec<Duration>; 4] = Default::default();
+    let mut steps = 0;
+    let edges = matrix
+        .to_assembly()
+        .pattern()
+        .map_err(|error| format!("{}: {error}", case.id))?
+        .edges();
+    for run in 0..warmup + repeat {
+        let assembly = matrix.to_assembly();
+        let consumed = matrix.to_assembly();
+        let start = Instant::now();
+        let order = black_box(&assembly)
+            .lu_column_order()
+            .map_err(|error| format!("{}: {error}", case.id))?;
+        let ordered = Instant::now();
+        let factor = LuFactorization::factor(black_box(&assembly), order)
+            .map_err(|error| format!("{}: {error}", case.id))?;
+        let factored = Instant::now();
+        let refined = factor
+            .solve_refined(black_box(&assembly), black_box(&rhs))
+            .ok_or_else(|| format!("{}: the right-hand side does not fit", case.id))?;
+        let solved = Instant::now();
+        let (x, record) = consumed.solve_lu(black_box(&rhs), "benchmark", "1");
+        let end = Instant::now();
+        if record.stop_reason != StopReason::Converged {
+            return Err(format!("{}: the LU solve did not converge: {record:?}", case.id).into());
+        }
+        if refined.x != x {
+            return Err(format!("{}: the stages disagree with solve_lu", case.id).into());
+        }
+        steps = record.iterations;
+        match &first {
+            None => first = Some((factor, x)),
+            Some((expected, answer)) if *expected != factor || *answer != x => {
+                return Err(format!(
+                    "{}: repetition {run} produced a different factor or answer",
+                    case.id
+                )
+                .into());
+            }
+            Some(_) => {}
+        }
+        if run >= warmup {
+            let marks = [start, ordered, factored, solved, end];
+            for (sample, pair) in samples.iter_mut().zip(marks.windows(2)) {
+                sample.push(pair[1] - pair[0]);
+            }
+        }
+    }
+    let (factor, _) = first.expect("parse_args requires repeat >= 1, so the loop ran");
+    let entries: usize = (0..matrix.size())
+        .map(|k| {
+            factor.lower_column(k).expect("k < n").0.len()
+                + factor.upper_column(k).expect("k < n").0.len()
+        })
+        .sum();
+    Ok(CaseResult {
+        case: case.id.to_owned(),
+        size: matrix.size(),
+        pattern_edges: edges,
+        factor_lower_entries: entries,
+        refinement_steps: steps,
+        timings: LU_STEPS
+            .into_iter()
+            .zip(samples)
+            .map(|(step, durations)| statistics(step, durations))
+            .collect(),
+        peak_rss_bytes: peak_resident_bytes(),
+    })
+}
 
 /// The timed steps of a quasidefinite case: the structural steps, as for a positive definite
 /// case, and the whole `solve_quasidefinite`, whose factorization and refinement are internal.
@@ -373,7 +503,13 @@ pub fn markdown(report: &DirectReport) -> String {
     for result in &report.cases {
         let description = case(&result.case).map_or("", |case| case.description);
         let mut times: Vec<String> = result.timings.iter().map(crate::format_timing).collect();
-        if times.len() == QUASIDEFINITE_STEPS.len() {
+        let first_step = result.timings.first().map(|timing| timing.step.as_str());
+        if first_step == Some(LU_STEPS[0]) {
+            // An LU has no separate pattern or symbolic step: its order includes the pattern of
+            // AᵀA, and its structure is found during the factorization.
+            times.insert(0, "—".to_owned());
+            times.insert(2, "—".to_owned());
+        } else if times.len() == QUASIDEFINITE_STEPS.len() {
             // Factor and refinement are internal to `solve_quasidefinite`.
             times.insert(3, "—".to_owned());
             times.insert(3, "—".to_owned());

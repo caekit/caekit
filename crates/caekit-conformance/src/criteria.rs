@@ -485,6 +485,89 @@ pub fn reconstruction_ratio(a: &SparseMatrix, factors: &LdltFactors) -> Option<f
     })
 }
 
+/// A factorization `P A Q = L U` to be checked by C4 in its LU form.
+#[derive(Debug, Clone)]
+pub struct LuFactors {
+    /// Row `k` of `P A Q` is row `row_order[k]` of A.
+    pub row_order: Vec<usize>,
+    /// Column `k` of `P A Q` is column `column_order[k]` of A.
+    pub column_order: Vec<usize>,
+    /// The strictly lower part of the unit lower triangular L, in the elimination numbering.
+    pub lower: SparseMatrix,
+    /// U with its diagonal, in the elimination numbering; entries below the diagonal are an
+    /// error of the factorization.
+    pub upper: SparseMatrix,
+}
+
+/// C4 in the LU form of LAPACK DGET01, `‖P A Q − L U‖₁ / (n ‖A‖₁ ε)`, with ε = [`LAPACK_EPS`].
+///
+/// Returns `None` when the factors are malformed: a permutation is not a bijection of `0..n`, L
+/// has an entry on or above the diagonal, U one below it, a value is not finite, or a size
+/// disagrees. A zero `‖A‖₁` gives 0 for an exact reconstruction and `1/ε` otherwise, as in DGET01.
+pub fn lu_reconstruction_ratio(a: &SparseMatrix, factors: &LuFactors) -> Option<f64> {
+    let n = a.size();
+    if factors.lower.size() != n
+        || factors.upper.size() != n
+        || !crate::symbolic::is_permutation(&factors.row_order, n)
+        || !crate::symbolic::is_permutation(&factors.column_order, n)
+        || factors
+            .lower
+            .entries()
+            .any(|(i, j, value)| j >= i || !value.is_finite())
+        || factors
+            .upper
+            .entries()
+            .any(|(i, j, value)| i > j || !value.is_finite())
+    {
+        return None;
+    }
+    // Columns of L with the unit diagonal, and rows of U.
+    let mut l_columns: Vec<Vec<(usize, f64)>> = (0..n).map(|k| vec![(k, 1.0)]).collect();
+    for (i, k, value) in factors.lower.entries() {
+        l_columns[k].push((i, value));
+    }
+    let mut u_rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+    for (k, j, value) in factors.upper.entries() {
+        u_rows[k].push((j, value));
+    }
+    let mut product = std::collections::BTreeMap::<(usize, usize), f64>::new();
+    for k in 0..n {
+        for &(i, l) in &l_columns[k] {
+            for &(j, u) in &u_rows[k] {
+                *product.entry((i, j)).or_insert(0.0) += l * u;
+            }
+        }
+    }
+    let mut row_position = vec![0; n];
+    for (k, &row) in factors.row_order.iter().enumerate() {
+        row_position[row] = k;
+    }
+    let mut column_position = vec![0; n];
+    for (k, &column) in factors.column_order.iter().enumerate() {
+        column_position[column] = k;
+    }
+    for (i, j, value) in a.entries() {
+        *product
+            .entry((row_position[i], column_position[j]))
+            .or_insert(0.0) -= value;
+    }
+    let mut column_sums = vec![0.0_f64; n];
+    for ((_, j), value) in product {
+        column_sums[j] += value.abs();
+    }
+    let difference = crate::matrix::vector_norm_inf(&column_sums);
+    let a_norm = a.norm_one();
+    Some(if a_norm.is_nan() || difference.is_nan() {
+        f64::NAN
+    } else if a_norm > 0.0 {
+        ((difference / n as f64) / a_norm) / LAPACK_EPS
+    } else if difference == 0.0 {
+        0.0
+    } else {
+        1.0 / LAPACK_EPS
+    })
+}
+
 /// The inertia of a symmetric matrix: the numbers of positive, negative and zero eigenvalues.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Inertia {

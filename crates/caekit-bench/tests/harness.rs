@@ -325,3 +325,30 @@ fn direct_measures_a_quasidefinite_case() {
         ["pattern", "order", "analyze", "solve_quasidefinite"]
     );
 }
+
+#[test]
+fn direct_measures_an_lu_case() {
+    let output = bench(&[
+        "--direct",
+        "--repeat",
+        "1",
+        "--warmup",
+        "0",
+        "--json",
+        "g11-m10000",
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let result: Value = serde_json::from_slice(&output.stdout).expect("JSON result document");
+    let [case] = result["cases"].as_array().expect("cases list").as_slice() else {
+        panic!("one case was measured: {result}");
+    };
+    assert_eq!(case["case"], "g11-m10000");
+    assert_eq!(case["size"], 20000);
+    let steps: Vec<&str> = case["timings"]
+        .as_array()
+        .expect("timings list")
+        .iter()
+        .map(|timing| timing["step"].as_str().expect("step name"))
+        .collect();
+    assert_eq!(steps, ["order", "factor", "refine", "solve_lu"]);
+}

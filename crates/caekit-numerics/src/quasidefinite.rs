@@ -318,7 +318,8 @@ impl SparseAssembly {
                 < backward_error_limit(&equilibrated_matrix, &magnitude);
             accepted.then_some(refined.x)
         };
-        let Some(inverse_norm) = estimate_inverse_norm_one(n, &refined_inverse) else {
+        let Some(inverse_norm) = estimate_inverse_norm_one(n, &refined_inverse, &refined_inverse)
+        else {
             let diagnostic = "a refined solve with the equilibrated matrix did not reach working \
                               precision: the matrix is singular, for example with an undetermined \
                               pressure level, or too ill-conditioned for the regularization"

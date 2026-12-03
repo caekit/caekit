@@ -58,6 +58,14 @@ version 1 of the model document keeps its meaning across all of them.
   equilibrated inverse exceeds about 10⁶ in norm are refused: a documented limit of the
   regularization. No physics kind uses it yet; `caekit-bench --direct` measures it on
   generated saddle point systems.
+- `caekit-numerics`: `SparseAssembly::solve_lu`, `solve_lu_ordered`, `lu_column_order` and
+  `LuFactorization`, a left-looking sparse LU with threshold partial pivoting for square,
+  possibly nonsymmetric systems, with power-of-two equilibration, the column order of the
+  pattern of AᵀA, refinement and acceptance on the original system, an RCOND estimate from
+  solves with A and Aᵀ, and a singularity test against the backward-error bound of the
+  factors. `FactorizationError` gains `ColumnBreakdown` and `Growth`; the record gains the
+  optional fields `pivot_breakdown_column` and `reciprocal_pivot_growth`. No physics kind uses
+  it yet; `caekit-bench --direct` measures it.
 - The direct solves and the conformance criterion C3 use the sparse backward error of
   Arioli, Demmel and Duff (ω = max(ω₁, ω₂)), so that a homogeneous constraint row no longer
   pins ω at 1. The optional record fields `backward_error_omega2` and `static_regularization`

@@ -75,8 +75,8 @@ impl RunDigest {
     /// `componentwise_backward_error`) follow a marker byte 2 and their presence bytes, and are
     /// added only when one of them is present, as they are serialized only then. A record
     /// without them, such as one of the conjugate gradient, keeps the digest it had before they
-    /// existed. `static_regularization` and `backward_error_omega2` follow, behind the marker bytes 3 and 4,
-    /// each only when present.
+    /// existed. `static_regularization`, `backward_error_omega2`, `pivot_breakdown_column` and
+    /// `reciprocal_pivot_growth` follow, behind the marker bytes 3 to 6, each only when present.
     pub fn convergence(&mut self, record: &Convergence) -> &mut Self {
         let stop_reason = match record.stop_reason {
             StopReason::Converged => "converged",
@@ -122,6 +122,14 @@ impl RunDigest {
         if let Some(omega2) = record.backward_error_omega2 {
             self.hasher.update([4]);
             self.value(omega2);
+        }
+        if let Some(column) = record.pivot_breakdown_column {
+            self.hasher.update([5]);
+            self.count(column);
+        }
+        if let Some(growth) = record.reciprocal_pivot_growth {
+            self.hasher.update([6]);
+            self.value(growth);
         }
         self
     }

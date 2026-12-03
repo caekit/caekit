@@ -736,6 +736,8 @@ fn record() -> Convergence {
         componentwise_backward_error: None,
         static_regularization: None,
         backward_error_omega2: None,
+        pivot_breakdown_column: None,
+        reciprocal_pivot_growth: None,
     }
 }
 

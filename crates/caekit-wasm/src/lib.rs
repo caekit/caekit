@@ -75,6 +75,10 @@ export interface Convergence {
   static_regularization?: number;
   /** Direct solve only: the part ω₂ of the sparse backward error (Arioli, Demmel and Duff 1989). */
   backward_error_omega2?: number;
+  /** LU solve only: the column of the system without a nonzero pivot candidate. */
+  pivot_breakdown_column?: number;
+  /** LU solve only: the reciprocal pivot growth of the equilibrated matrix, report-only. */
+  reciprocal_pivot_growth?: number;
 }
 
 /** Signed terms of a conservation balance and their signed sum. */

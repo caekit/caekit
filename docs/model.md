@@ -148,19 +148,22 @@ TypeScript declaration `Convergence` of the WebAssembly package give the same.
 | `stop_reason` | `converged`, `iteration_limit` or `numerical_breakdown`. Physical fields are returned only when every stage converged |
 | `iterations` | Iterations carried out; for a direct solve, the refinement steps after the initial solve |
 | `residual_unit` | Unit of the residual norms and the threshold |
-| `residual_threshold` | Residual 2-norm that the residual must not exceed for the stage to converge; for an iterative stage it is the whole test. A direct solve also needs every pivot of the sign it requires (positive for `simplicial_ldlt`, the declared sign for `regularized_quasidefinite_ldlt`), `reciprocal_condition_estimate` ≥ 2⁻⁵³, `componentwise_backward_error` below its limit and the normwise ratios below 30; the quasidefinite solve also its singularity test. `null` when the stage stopped before forming it |
+| `residual_threshold` | Residual 2-norm that the residual must not exceed for the stage to converge; for an iterative stage it is the whole test. A direct solve also needs every pivot of the sign it requires (positive for `simplicial_ldlt`, the declared sign for `regularized_quasidefinite_ldlt`, nonzero for `left_looking_threshold_lu`), `reciprocal_condition_estimate` ≥ 2⁻⁵³, `componentwise_backward_error` below its limit and the normwise ratios below 30; the quasidefinite and LU solves also their singularity tests. `null` when the stage stopped before forming it |
 | `residual_l2_history` | Residual 2-norm before the first iteration and after each iteration; for a direct solve, after the initial solve and after each refinement step |
 | `final_true_residual_l2` | `‖b − A x‖₂` recomputed from the returned vector, for a direct solve the refined iterate with the smallest ω, which is not always the last one in `residual_l2_history`; for a refused direct solve that is the vector that was withheld. `null` when it was not evaluated |
 | `diagnostic` | Optional: why a stage stopped, when the solver has a reason to give |
 | `pivot_breakdown_row` | Optional, direct solve: the zero-based row of the solved system whose pivot was not of the sign it requires or not finite, in the numbering of the system |
-| `reciprocal_condition_estimate` | Optional, direct solve: the estimated reciprocal condition number in the 1-norm of the equilibrated matrix `S A S`, with `S = diag(1/√aᵢᵢ)` for `simplicial_ldlt` and `S = diag(1/√maxⱼ\|aᵢⱼ\|)` for `regularized_quasidefinite_ldlt`; below 2⁻⁵³ the solve is refused |
+| `reciprocal_condition_estimate` | Optional, direct solve: the estimated reciprocal condition number in the 1-norm of the equilibrated matrix `S A S`, with `S = diag(1/√aᵢᵢ)` for `simplicial_ldlt` and `S = diag(1/√maxⱼ\|aᵢⱼ\|)` for `regularized_quasidefinite_ldlt`; for `left_looking_threshold_lu`, of `R A C` with the row and column scales powers of two; below 2⁻⁵³ the solve is refused |
 | `componentwise_backward_error` | Optional, direct solve: the sparse backward error ω = max(ω₁, ω₂) of Arioli, Demmel and Duff (1989) of the returned vector. ω₁ is `maxᵢ \|b − A x\|ᵢ / (\|A\| \|x\| + \|b\|)ᵢ` over the rows whose denominator exceeds `τᵢ = 1000 n u (‖Aᵢ‖∞ ‖x‖∞ + \|bᵢ\|)`; ω₂ uses the denominator `(\|A\| \|x\|)ᵢ + ‖Aᵢ‖∞ ‖x‖∞` on the other rows |
 | `backward_error_omega2` | Optional, direct solve: ω₂ alone, 0 when no row falls below `τᵢ` |
+| `pivot_breakdown_column` | Optional, LU solve: the zero-based column of the solved system that had no nonzero pivot candidate, in the numbering of the system |
+| `reciprocal_pivot_growth` | Optional, LU solve, report-only: the reciprocal pivot growth of LAPACK DGESVX on the equilibrated matrix, below 1 when elimination grew the entries |
 | `static_regularization` | Optional, quasidefinite direct solve: the regularization δ added to the diagonal of the equilibrated matrix with the sign of each unknown; the answer is refined and judged against the unregularized matrix |
 
 The optional fields are omitted when they do not apply, so a stage of the conjugate gradient
 reports exactly the fields it reported before they existed. No stage of a physics kind uses
-the direct solves (`simplicial_ldlt`, `regularized_quasidefinite_ldlt`) yet;
+the direct solves (`simplicial_ldlt`, `regularized_quasidefinite_ldlt`,
+`left_looking_threshold_lu`) yet;
 [conformance.md](conformance.md#3c-simplicial-ldl-factorization) describes them and their
 acceptance.
 

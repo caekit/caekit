@@ -39,7 +39,8 @@ Without model files, every .json file in ./examples is measured, in name order.
   --json       write the result document as JSON instead of a Markdown table
   --direct     measure the stages of the sparse direct solver on generated matrices;
                without case names, every case: g1-k16 g1-k24 g3-k16 g3-k24 g2-3d-k16
-               g2-3d-k24 g4-k8 g4-k12 g5-k8 g5-k12 g10-m10000
+               g2-3d-k24 g4-k8 g4-k12 g5-k8 g5-k12 g10-m10000 g1-k16-lu g5-k12-lu
+               g6-3d-k16 g11-m10000
 
 Build with --release: a debug build measures the debug profile, and the output says so.";
 

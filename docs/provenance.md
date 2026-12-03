@@ -87,7 +87,20 @@
   criterion C3 is that of M. Arioli, J. W. Demmel and I. S. Duff, "Solving sparse linear
   systems with sparse backward error", SIAM J. Matrix Anal. Appl. 10(2), 165–190, 1989, with
   their factor 1000 in the threshold. Each is implemented from the description; no code is
-  copied. The bibliographic data of the papers cited for the direct solver were checked in an
+  copied.
+- The sparse LU of `caekit-numerics` is the left-looking factorization of J. R. Gilbert and
+  T. Peierls, "Sparse partial pivoting in time proportional to arithmetic operations", SIAM J.
+  Sci. Stat. Comput. 9(5), 862–874, 1988, with its columns ordered by the pattern of AᵀA, whose
+  Cholesky factor bounds the LU factors under row pivoting (A. George and E. Ng, "Symbolic
+  factorization for sparse Gaussian elimination with partial pivoting", SIAM J. Sci. Stat.
+  Comput. 8(6), 877–898, 1987). Its singularity test uses the backward error bound of LU
+  factorization in N. J. Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed.,
+  SIAM 2002, theorem 9.3. The reciprocal pivot growth is that of LAPACK `dgesvx.f`; the
+  power-of-two equilibration follows the idea of LAPACK `dgeequb.f`, which was not opened.
+  It is written from these descriptions; no code of CSparse, KLU or UMFPACK (LGPL or GPL) is
+  used. The bibliographic data of these three papers are recalled and not yet checked against
+  the publications.
+- The bibliographic data of the papers cited for the direct solver were checked in an
   independent review on 2 December 2026: against the BibTeX files of SuiteSparse (AMD, LDL,
   CHOLMOD), the reference blocks of the Reference-LAPACK routines and the DOI records found by
   search, and every title, author, journal, volume, issue, page range and year matched. The

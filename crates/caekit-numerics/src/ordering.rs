@@ -139,6 +139,22 @@ impl SymmetricPattern {
         self.neighbours.len() / 2
     }
 
+    /// Builds a pattern from the neighbour list of each vertex, which must be ascending, free of
+    /// repetitions and of the vertex itself, and symmetric; the caller guarantees it.
+    pub(crate) fn from_adjacency(lists: Vec<Vec<usize>>) -> Self {
+        let mut offsets = Vec::with_capacity(lists.len() + 1);
+        offsets.push(0);
+        let mut neighbours = Vec::with_capacity(lists.iter().map(Vec::len).sum());
+        for list in lists {
+            neighbours.extend(list);
+            offsets.push(neighbours.len());
+        }
+        Self {
+            offsets,
+            neighbours,
+        }
+    }
+
     /// The neighbours of a vertex that is known to be in range.
     pub(crate) fn adjacent(&self, vertex: usize) -> &[usize] {
         &self.neighbours[self.offsets[vertex]..self.offsets[vertex + 1]]
