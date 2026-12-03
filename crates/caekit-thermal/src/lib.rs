@@ -413,17 +413,11 @@ impl EnergySystem {
             fluid: vec![0.0; self.fluid_film.len()],
         };
         let mut residual = Vec::new();
-        let mut trace = Convergence {
-            stage: "coupled_wall_coolant_energy".to_owned(),
-            algorithm: "partitioned_gauss_seidel".to_owned(),
-            stop_reason: StopReason::NumericalBreakdown,
-            iterations: 0,
-            residual_unit: "W".to_owned(),
-            residual_threshold: None,
-            residual_l2_history: Vec::new(),
-            final_true_residual_l2: None,
-            diagnostic: None,
-        };
+        let mut trace = Convergence::new(
+            "coupled_wall_coolant_energy",
+            "partitioned_gauss_seidel",
+            "W",
+        );
         let initial = self.residual(&state, &mut residual);
         if !initial.is_finite() {
             return (trace, None);

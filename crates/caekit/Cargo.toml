@@ -24,5 +24,11 @@ serde_json.workspace = true
 serde_path_to_error.workspace = true
 sha2.workspace = true
 
+[dev-dependencies]
+# Unpublished test support; cargo drops a path-only dev-dependency from the published package.
+caekit-conformance = { path = "../caekit-conformance" }
+# Lets tests/direct_agreement.rs capture the systems that the conjugate gradient solves.
+caekit-numerics = { workspace = true, features = ["system-capture"] }
+
 [lints]
 workspace = true

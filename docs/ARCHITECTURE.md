@@ -46,14 +46,14 @@ caekit-mesh, caekit-numerics and caekit-types.
 | Crate | Depends on | Responsibility | Published to |
 | --- | --- | --- | --- |
 | `caekit-types` | | `Error` and the input checks, `Output`, `Quantity`, `Balance`, `Pressure`, `MaterialSource`, `Solution` | crates.io |
-| `caekit-numerics` | | `SparseAssembly`, `ConstrainedSystem`, `LinearSettings`, `Convergence`, `StopReason`; Jacobi-preconditioned conjugate gradient in binary64 | crates.io |
+| `caekit-numerics` | | `SparseAssembly`, `ConstrainedSystem`, `LinearSettings`, `Convergence`, `StopReason`; Jacobi-preconditioned conjugate gradient and sparse direct solvers in binary64; the test-only feature `system-capture` | crates.io |
 | `caekit-mesh` | `caekit-types` | `LineMesh`, `AxisFrame`, `TetraMesh`, `FaceRegion`, `GeometryRevision`, mesh metrics and quality | crates.io |
 | `caekit-fluids` | mesh, numerics, types | Laminar channel momentum, mass flow and pressure recovery | crates.io |
 | `caekit-thermal` | mesh, numerics, types | Solid heat conduction for one or several materials; wall conduction and coolant energy transport across nonmatching meshes | crates.io |
 | `caekit-mechanics` | mesh, numerics, types | Axial bar, three-dimensional elasticity, thermal expansion from nodal temperatures | crates.io |
 | `caekit` | all of the above | `Model`, `Physics`, `solve`, `RunReport`, and the coupled cases in `caekit::physics` | crates.io |
 | `caekit-cli` | `caekit` | The `caekit` executable: arguments, file I/O, exit codes | crates.io, GitHub Releases |
-| `caekit-bench` | `caekit` | The benchmark harness: wall time, iterations and peak memory of the reference path ([benchmarks.md](benchmarks.md)) | Not published |
+| `caekit-bench` | `caekit`; `caekit-conformance` and `caekit-numerics` for `--direct` | The benchmark harness: wall time, iterations and peak memory of the reference path, and of the stages of the sparse direct solver on generated matrices ([benchmarks.md](benchmarks.md)) | Not published |
 | `caekit-conformance` | mesh, numerics, types | The conformance suite of the core layer: acceptance criteria, generated problems and the harness that judges a solver run against the original matrix ([conformance.md](conformance.md)) | Not published |
 | `caekit-py` | `caekit` | The Python package `caekit` (PyO3, abi3) | PyPI |
 | `caekit-wasm` | `caekit` | The npm package `caekit-wasm` (wasm-bindgen) and its TypeScript declarations | npm |
@@ -144,7 +144,8 @@ It reports a `Convergence` with a true residual, like the existing solve.
 **A new surface or crate** depends on `caekit` and stays out of the solvers. The one
 exception is `caekit-conformance`: it tests the core layer below `caekit`, whose sparse
 systems `caekit` does not re-export, so it depends on `caekit-mesh`, `caekit-numerics` and
-`caekit-types` directly. It is not published, and no other crate depends on it. Add a new
+`caekit-types` directly. It is not published, and only test and measurement code uses it:
+`caekit-bench`, and the tests of `caekit` as a dev-dependency. Add a new
 crate to the table above, to the workspace table in the README and to the channel table
 in [RELEASING.md](RELEASING.md).
 
@@ -155,6 +156,7 @@ in [RELEASING.md](RELEASING.md).
 | Physics tests | `crates/caekit/tests/<kind>.rs` | Analytical references, refinement orders, balances, rejected inputs |
 | Numerics tests | `crates/caekit-numerics/tests` | Verified residuals; stop reasons that never claim convergence wrongly |
 | Conformance suite | `crates/caekit-conformance/tests` | Every solver run on a generated problem is a verified answer or an honest refusal, judged from the original matrix; mesh checks reject single faults with their path ([conformance.md](conformance.md)) |
+| Direct against iterative | `crates/caekit/tests/direct_agreement.rs` | The direct solver agrees with the conjugate gradient, within a rigorous bound, on every system the reference models solve with it ([conformance.md](conformance.md#agreement-on-the-reference-models)) |
 | Model identity | `crates/caekit/tests/model_identity.rs` | The reference models keep their version 1 digest |
 | Command-line tests | `crates/caekit-cli/tests` | Output and exit codes of the real executable |
 | Native against WASI | `scripts/verify-reference-cases.mjs` | Both builds meet the references and agree to a relative 1e-10 |

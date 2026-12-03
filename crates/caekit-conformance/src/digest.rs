@@ -70,6 +70,13 @@ impl RunDigest {
     }
 
     /// Adds every field of a convergence record.
+    ///
+    /// The fields of a direct solve (`pivot_breakdown_row`, `reciprocal_condition_estimate` and
+    /// `componentwise_backward_error`) follow a marker byte 2 and their presence bytes, and are
+    /// added only when one of them is present, as they are serialized only then. A record
+    /// without them, such as one of the conjugate gradient, keeps the digest it had before they
+    /// existed. `static_regularization`, `backward_error_omega2`, `pivot_breakdown_column` and
+    /// `reciprocal_pivot_growth` follow, behind the marker bytes 3 to 6, each only when present.
     pub fn convergence(&mut self, record: &Convergence) -> &mut Self {
         let stop_reason = match record.stop_reason {
             StopReason::Converged => "converged",
@@ -87,13 +94,44 @@ impl RunDigest {
         match &record.diagnostic {
             Some(text) => {
                 self.hasher.update([1]);
-                self.text(text)
+                self.text(text);
             }
-            None => {
-                self.hasher.update([0]);
-                self
-            }
+            None => self.hasher.update([0]),
         }
+        if record.pivot_breakdown_row.is_some()
+            || record.reciprocal_condition_estimate.is_some()
+            || record.componentwise_backward_error.is_some()
+        {
+            self.hasher.update([2]);
+            match record.pivot_breakdown_row {
+                Some(row) => {
+                    self.hasher.update([1]);
+                    self.count(row);
+                }
+                None => self.hasher.update([0]),
+            }
+            self.optional(record.reciprocal_condition_estimate)
+                .optional(record.componentwise_backward_error);
+        }
+        // Added after the fields above, behind its own marker, so that the records of the
+        // simplicial LDLᵀ keep their digests.
+        if let Some(regularization) = record.static_regularization {
+            self.hasher.update([3]);
+            self.value(regularization);
+        }
+        if let Some(omega2) = record.backward_error_omega2 {
+            self.hasher.update([4]);
+            self.value(omega2);
+        }
+        if let Some(column) = record.pivot_breakdown_column {
+            self.hasher.update([5]);
+            self.count(column);
+        }
+        if let Some(growth) = record.reciprocal_pivot_growth {
+            self.hasher.update([6]);
+            self.value(growth);
+        }
+        self
     }
 
     /// The digest as 64 lowercase hexadecimal digits.

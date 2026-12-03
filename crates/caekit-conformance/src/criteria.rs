@@ -87,25 +87,63 @@ pub fn normwise_backward_error(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f64 {
     }
 }
 
-/// C3, the componentwise backward error `ω = maxᵢ |b − A x|ᵢ / (|A| |x| + |b|)ᵢ` (Oettli and
-/// Prager 1964), with the underflow guard of LAPACK DGERFS.
+/// The factor of `τᵢ`, 1000 as Arioli, Demmel and Duff (1989) propose; the same as
+/// `caekit_numerics::SPARSE_BACKWARD_ERROR_FACTOR`.
+pub const SPARSE_BACKWARD_ERROR_FACTOR: f64 = 1000.0;
+
+/// The denominators of the sparse backward error of Arioli, Demmel and Duff (1989): row i keeps
+/// `(|A| |x| + |b|)ᵢ` (a row of `ω₁`) unless it is positive and at most
+/// `τᵢ = 1000 n ε (‖Aᵢ‖∞ ‖x‖∞ + |bᵢ|)`, with ε = [`LAPACK_EPS`]; then it takes
+/// `(|A| |x|)ᵢ + ‖Aᵢ‖∞ ‖x‖∞` (a row of `ω₂`), and the second vector marks it. `τᵢ` is formed
+/// with its small factor first, so that it overflows only when its exact value does. A
+/// denominator that overflows is replaced by `f64::MAX`, which understates it, so the ratio stays
+/// an upper bound of the exact one.
+pub fn sparse_denominators(a: &SparseMatrix, x: &[f64], b: &[f64]) -> (Vec<f64>, Vec<bool>) {
+    let n = a.size();
+    let x_norm = vector_norm_inf(x);
+    let magnitude = a.abs_multiply(x);
+    (0..n)
+        .map(|row| {
+            let row_max = a.row(row).1.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+            let row_norm = row_max * x_norm;
+            let componentwise = magnitude[row] + b[row].abs();
+            let factor = SPARSE_BACKWARD_ERROR_FACTOR * n as f64 * LAPACK_EPS;
+            let tau = factor * row_max * x_norm + factor * b[row].abs();
+            if componentwise > 0.0 && componentwise <= tau {
+                ((magnitude[row] + row_norm).min(f64::MAX), true)
+            } else {
+                (componentwise.min(f64::MAX), false)
+            }
+        })
+        .unzip()
+}
+
+/// C3, the sparse backward error `ω = max(ω₁, ω₂) = maxᵢ |b − A x|ᵢ / dᵢ` of Arioli, Demmel and
+/// Duff (1989), with the denominators `dᵢ` of [`sparse_denominators`]. On the rows of `ω₁` it is
+/// the componentwise backward error of Oettli and Prager (1964).
 ///
-/// For row i, with `nzᵢ` its number of stored entries plus one, `SAFE1 = nzᵢ · f64::MIN_POSITIVE`
-/// (DLAMCH's safe minimum) and `SAFE2 = SAFE1 / ε` with ε = [`LAPACK_EPS`]: a denominator above
-/// SAFE2 gives `|rᵢ| / denᵢ`, any other gives
-/// `(|rᵢ| + SAFE1) / (denᵢ + SAFE1)`. DGERFS uses `NZ = N + 1` for every row; the row count plus
-/// one is the CAEKit adaptation for sparse rows, documented in docs/conformance.md.
+/// With the underflow guard of LAPACK DGERFS: for row i, with `nzᵢ` its number of stored entries
+/// plus one, `SAFE1 = nzᵢ · f64::MIN_POSITIVE` (DLAMCH's safe minimum) and `SAFE2 = SAFE1 / ε`
+/// with ε = [`LAPACK_EPS`], a denominator above SAFE2 gives `|rᵢ| / dᵢ`, any other
+/// `(|rᵢ| + SAFE1) / (dᵢ + SAFE1)`. DGERFS uses `NZ = N + 1` for every row; the row count plus
+/// one is the CAEKit adaptation for sparse rows. A row whose residual is exactly 0 gives 0,
+/// because it is solved exactly. The rows of `ω₂` are the CAEKit adaptation decided on
+/// 2 December 2026 (docs/conformance.md, decision 3): with DGERFS's denominator, a row such as a
+/// homogeneous constraint `x_v = 0` gives `ω = 1` for any computed `x_v` of the order of the
+/// rounding, however small the residual.
 pub fn componentwise_backward_error(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f64 {
     let residual = a.residual(x, b);
-    let scale = a.abs_multiply(x);
+    let (denominators, _) = sparse_denominators(a, x, b);
     let mut omega = 0.0_f64;
     for row in 0..a.size() {
         let nz = (a.row(row).0.len() + 1) as f64;
         let safe1 = nz * f64::MIN_POSITIVE;
         let safe2 = safe1 / LAPACK_EPS;
-        let denominator = scale[row] + b[row].abs();
+        let denominator = denominators[row];
         let r = residual[row].abs();
-        let ratio = if denominator > safe2 {
+        let ratio = if r == 0.0 {
+            0.0
+        } else if denominator > safe2 {
             r / denominator
         } else {
             (r + safe1) / (denominator + safe1)
@@ -121,19 +159,20 @@ pub fn componentwise_backward_error(a: &SparseMatrix, x: &[f64], b: &[f64]) -> f
 /// The scaled form of C3 that LAPACK DGET07 uses for its second test, `ω / ((nz+1) ε + (nz+1)
 /// UNFL / max(AXBI, (nz+1) UNFL))`.
 ///
-/// ε is [`LAPACK_EPS`], `UNFL` is `f64::MIN_POSITIVE` and `AXBI` the smallest entry of
-/// `|A| |x| + |b|`. DGET07 uses N
-/// where this uses `nz`, the largest number of stored entries in a row, for the same reason as
-/// [`componentwise_backward_error`]. A direct solver passes below [`THRESH`]; for an iterative
-/// solver the value is reported only (decision 3).
+/// ε is [`LAPACK_EPS`], `UNFL` is `f64::MIN_POSITIVE` and `AXBI` the smallest positive
+/// denominator of [`sparse_denominators`] (zero entries left out, as the rows they belong to are
+/// exact). DGET07 uses N where this uses `nz`, the largest number of stored entries in a row, for
+/// the same reason as [`componentwise_backward_error`]. A direct solver passes below [`THRESH`];
+/// for an iterative solver the value is reported only (decision 3).
 pub fn componentwise_ratio(a: &SparseMatrix, x: &[f64], b: &[f64], omega: f64) -> f64 {
     let nz1 = (a.max_row_entries() + 1) as f64;
     let unfl = f64::MIN_POSITIVE;
-    let axbi = a
-        .abs_multiply(x)
+    let (denominators, _) = sparse_denominators(a, x, b);
+    let axbi = denominators
         .into_iter()
-        .zip(b)
-        .map(|(scale, b)| scale + b.abs())
+        // A zero entry belongs to a row with a zero residual, which ω counts as exact; left in,
+        // it would make the unit about 1 and the check vacuous.
+        .filter(|&denominator| denominator > 0.0)
         .fold(f64::INFINITY, f64::min);
     omega / (nz1 * LAPACK_EPS + nz1 * unfl / axbi.max(nz1 * unfl))
 }
@@ -446,6 +485,89 @@ pub fn reconstruction_ratio(a: &SparseMatrix, factors: &LdltFactors) -> Option<f
         0.0
     } else {
         1.0 / epsilon
+    })
+}
+
+/// A factorization `P A Q = L U` to be checked by C4 in its LU form.
+#[derive(Debug, Clone)]
+pub struct LuFactors {
+    /// Row `k` of `P A Q` is row `row_order[k]` of A.
+    pub row_order: Vec<usize>,
+    /// Column `k` of `P A Q` is column `column_order[k]` of A.
+    pub column_order: Vec<usize>,
+    /// The strictly lower part of the unit lower triangular L, in the elimination numbering.
+    pub lower: SparseMatrix,
+    /// U with its diagonal, in the elimination numbering; entries below the diagonal are an
+    /// error of the factorization.
+    pub upper: SparseMatrix,
+}
+
+/// C4 in the LU form of LAPACK DGET01, `‖P A Q − L U‖₁ / (n ‖A‖₁ ε)`, with ε = [`LAPACK_EPS`].
+///
+/// Returns `None` when the factors are malformed: a permutation is not a bijection of `0..n`, L
+/// has an entry on or above the diagonal, U one below it, a value is not finite, or a size
+/// disagrees. A zero `‖A‖₁` gives 0 for an exact reconstruction and `1/ε` otherwise, as in DGET01.
+pub fn lu_reconstruction_ratio(a: &SparseMatrix, factors: &LuFactors) -> Option<f64> {
+    let n = a.size();
+    if factors.lower.size() != n
+        || factors.upper.size() != n
+        || !crate::symbolic::is_permutation(&factors.row_order, n)
+        || !crate::symbolic::is_permutation(&factors.column_order, n)
+        || factors
+            .lower
+            .entries()
+            .any(|(i, j, value)| j >= i || !value.is_finite())
+        || factors
+            .upper
+            .entries()
+            .any(|(i, j, value)| i > j || !value.is_finite())
+    {
+        return None;
+    }
+    // Columns of L with the unit diagonal, and rows of U.
+    let mut l_columns: Vec<Vec<(usize, f64)>> = (0..n).map(|k| vec![(k, 1.0)]).collect();
+    for (i, k, value) in factors.lower.entries() {
+        l_columns[k].push((i, value));
+    }
+    let mut u_rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+    for (k, j, value) in factors.upper.entries() {
+        u_rows[k].push((j, value));
+    }
+    let mut product = std::collections::BTreeMap::<(usize, usize), f64>::new();
+    for k in 0..n {
+        for &(i, l) in &l_columns[k] {
+            for &(j, u) in &u_rows[k] {
+                *product.entry((i, j)).or_insert(0.0) += l * u;
+            }
+        }
+    }
+    let mut row_position = vec![0; n];
+    for (k, &row) in factors.row_order.iter().enumerate() {
+        row_position[row] = k;
+    }
+    let mut column_position = vec![0; n];
+    for (k, &column) in factors.column_order.iter().enumerate() {
+        column_position[column] = k;
+    }
+    for (i, j, value) in a.entries() {
+        *product
+            .entry((row_position[i], column_position[j]))
+            .or_insert(0.0) -= value;
+    }
+    let mut column_sums = vec![0.0_f64; n];
+    for ((_, j), value) in product {
+        column_sums[j] += value.abs();
+    }
+    let difference = crate::matrix::vector_norm_inf(&column_sums);
+    let a_norm = a.norm_one();
+    Some(if a_norm.is_nan() || difference.is_nan() {
+        f64::NAN
+    } else if a_norm > 0.0 {
+        ((difference / n as f64) / a_norm) / LAPACK_EPS
+    } else if difference == 0.0 {
+        0.0
+    } else {
+        1.0 / LAPACK_EPS
     })
 }
 

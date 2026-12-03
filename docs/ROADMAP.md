@@ -146,12 +146,37 @@ symmetric positive definite systems. The release capabilities need more. In orde
    a verified answer or an honest refusal, never a wrong one
    ([accepted; its generated tier runs for the conjugate gradient](conformance.md)).
 2. **An in-house sparse direct solver** ([decided](#decisions-taken)), built in this order:
-   1. Fill-reducing ordering (approximate minimum degree) and symbolic analysis.
+   1. Fill-reducing ordering (approximate minimum degree) and symbolic analysis
+      ([done](conformance.md#3b-ordering-and-symbolic-analysis): checked by C7 against
+      brute-force elimination and [benchmarked](benchmarks.md#direct-solver)).
    2. Simplicial LDLᵀ for symmetric positive definite systems: elasticity, conduction,
-      electrostatics and the shifted systems of the eigen solver.
-   3. Pivoting for symmetric indefinite systems: the Stokes saddle point of laminar flow,
-      later contact and mixed formulations.
-   4. LU for nonsymmetric systems: the Newton steps of laminar flow.
+      electrostatics and the shifted systems of the eigen solver
+      ([done](conformance.md#3c-simplicial-ldl-factorization): verified on every symmetric positive definite
+      problem of the suite whose equilibrated condition estimate is at least 2⁻⁵³, refuses the
+      others with the reason, and is
+      [benchmarked](benchmarks.md#direct-solver). It agrees with the conjugate gradient on
+      all nine systems that the reference models solve with it, within a rigorous bound
+      rather than a tolerance ([3c](conformance.md#agreement-on-the-reference-models)). The
+      systems are small, at most 32 unknowns and three of them trivial, so this checks that the
+      two solvers see the same system and give the same answer, not their behaviour at scale;
+      the coupled energy stage of `cooling_channel` is a partitioned Gauss-Seidel iteration
+      and not part of the comparison. The WASI run is verified in CI on Node.js 24, every WASI
+      test target and reference case passing; an older Node.js of the development environment
+      crashed in V8's garbage collector in one debug physics test, which CI does not reproduce.
+   3. Symmetric indefinite systems with a known sign structure, the Stokes saddle point of
+      laminar flow and constraint systems, by a regularized quasidefinite LDLᵀ
+      ([decided](#decisions-taken); [implemented](conformance.md#3d-regularized-quasidefinite-ldl-factorization):
+      verified on the nonsingular saddle point and constraint systems of the suite, refuses
+      singular ones such as an undetermined pressure level, and is
+      [benchmarked](benchmarks.md#direct-solver)). The caller declares the sign of each
+      unknown. A general indefinite solve with pivoting follows after 0.1.0
+      ([Phase 1](#phase-1-elements-solvers-and-dc-conduction)).
+   4. LU for nonsymmetric systems: the Newton steps of laminar flow
+      ([decided](#decisions-taken); [implemented](conformance.md#3e-sparse-lu-factorization):
+      a left-looking LU with threshold partial pivoting, verified on every nonsingular problem
+      of the suite that it accepts, refusing singular and near-singular ones, and
+      [benchmarked](benchmarks.md#direct-solver); reviewed independently and fuzzed on 3 December
+      2026, with its findings fixed).
    5. Supernodal factorization, once the benchmarks show that the simplicial
       factorization limits the reference models. It is not a release requirement.
 3. **Finite-element building blocks** in a new crate `caekit-fem`, below the domain crates:
@@ -372,7 +397,7 @@ The order of the work follows the prerequisites:
 | Builds on | A new additive kind in `caekit-fluids` on `caekit-fem` ([R3](#decisions-for-release-010)). The absence of a method field means Taylor-Hood, so a later finite-volume method can be added as an option without changing the meaning of existing documents |
 | Work before the release | The kind, its conditions, outputs, stage records and balances |
 | Not in 0.1.0 | Transient flow, turbulence, three dimensions, heat transfer in the flow, compressibility, free surfaces, non-Newtonian fluids, stabilized formulations. Without stabilization, the Galerkin formulation fails at high cell Reynolds numbers: Newton may then not converge and the run returns no field. The physics page states the measured limit |
-| Technical dependencies | Quadratic triangles and the triangular mesh, pivoted LDLᵀ, LU and the Newton driver of priority 1 |
+| Technical dependencies | Quadratic triangles and the triangular mesh, the quasidefinite LDLᵀ, LU and the Newton driver of priority 1. The quasidefinite solve refuses a singular system, so the kind fixes the pressure level itself where no boundary does, for example in a driven cavity, by pinning one pressure unknown (decided on 3 December 2026; a mean-pressure constraint would add a dense row to the pattern of AᵀA that orders the LU). The kind then recomputes the continuity equation of the pinned unknown, the net flux through the boundary, and reports it in its balances |
 | Specific acceptance | Plane Poiseuille and Couette flows, which lie in the Taylor-Hood space and are reproduced to rounding; the Kovasznay flow, an exact Navier-Stokes solution, with measured orders (3 for velocity and 2 for pressure in the L2 norm expected); quadratic Newton convergence; signed mass and momentum balances over the boundaries; the measured discrete divergence |
 | Decisions | [R3](#decisions-for-release-010), decided. The open decision on a reference rule for flows without a closed form is not needed while every reference is an exact solution |
 
@@ -498,6 +523,10 @@ New physics arrives in phases ordered by prerequisites.
 #### Phase 1: elements, solvers and DC conduction
 
 - **Deliverables:**
+  - A general symmetric indefinite direct solve with threshold Bunch–Kaufman pivoting and
+    delayed pivots, in a multifrontal or supernodal factorization (as MA57 and MUMPS), for
+    systems whose sign structure is not known in advance, such as contact and some mixed
+    formulations; C6 checks its inertia.
   - GMRES or BiCGStab with ILU.
   - Hexahedra, and triangles for plane and axisymmetric solids and heat conduction.
   - DC conduction in `caekit-electromagnetics`.
@@ -766,7 +795,10 @@ document by hand. When it is considered:
 | Direct solver | In-house, simplicial first, supernodal only when benchmarks require it, which is not a release requirement ([priority 1](#1-numerical-core-maturation)) | It keeps the reference path deterministic and free of dependencies. The reference models are small, and the simplicial factorization is the part of a direct solver that is simplest to verify. `faer` (MIT) stays a candidate for the supernodal stage if an in-house one cannot meet a measured need, with default features off, no runtime SIMD or FMA dispatch and bitwise-identical results on CI hosts. |
 | Conformance acceptance | LAPACK's THRESH = 30 for the residual, componentwise, reconstruction and forward-error ratios; the conjugate gradient is gated by its normwise backward error against `rtol` and by the agreement of its reported and recomputed residuals; the componentwise backward error gates direct solvers and is only reported for iterative ones ([conformance.md, decisions 1 to 3](conformance.md#5-decisions)) | The ratios and the threshold are the ones LAPACK's own test suite uses, so a pass means the same as there. Iterative solvers stop on a normwise residual, so only that can be required of them. |
 | Stage verification records | Decided on 2 December 2026, settling the open decision on the convergence of non-iterative stages. Every numerical stage keeps the common `Convergence` record: its stage and method, whether it converged and why it stopped, its threshold, and the residual recomputed from the solved system, with its unit. Whether a stage converged is decided on these common fields. Each method adds its own verification metrics in optional fields whose names, units and meanings are fixed in [model.md](model.md) and the TypeScript declarations, never as a free-form list: a direct solve its pivot breakdown, RCOND estimate and componentwise backward error; an eigen solve the residual ‖Kx − λMx‖ of every pair and the departure from M-orthonormality; a Newton solve the nonlinear residual of every iteration; a time-stepping run one record per step ([R6](#decisions-for-release-010)). A metric that does not apply is not serialized, so existing reports do not change. The componentwise backward error also gates direct solvers, as the conformance acceptance requires | A user or a tool reads the same fields in every report to see whether a result can be trusted, without knowing the method; a new solver adds its metrics without a new report structure. |
-| Near-singular systems | A direct solve with RCOND < ε is refused with no field, instead of returning x with a warning as LAPACK DGESVX does ([decision 4](conformance.md#5-decisions)) | It follows the rule that a run returns no field from a stage that did not converge. |
+| Nonsymmetric systems | Decided on 3 December 2026: for release 0.1.0, a left-looking sparse LU (Gilbert and Peierls 1988) with threshold partial pivoting by rows, τ = 2⁻³ with preference for the original diagonal and ties to the smallest row, power-of-two equilibration, the column order of the approximate minimum degree of the pattern of AᵀA, DGERFS refinement and acceptance on the original system, an RCOND estimate from solves with A and Aᵀ, and a singularity test that refuses when the estimated smallest singular value of the factors is at most 2β, with β the backward-error bound of the factorization. The 8 steps of inverse iteration behind that estimate are measured on boundary cases, not proven to converge, and the documentation says so. The laminar flow kind pins one pressure unknown | Every pressure diagonal of the Navier-Stokes Jacobian is zero and its velocity block has an indefinite symmetric part at moderate Reynolds numbers, so the regularized route of 2.3 loses its guarantee; the pattern of AᵀA orders the LU robustly whatever pivots are chosen. |
+| Symmetric indefinite systems | Decided on 2 December 2026: for release 0.1.0, a regularized quasidefinite LDLᵀ. The caller declares the sign of each unknown; the solver adds ±δ, δ = 2⁻²⁶, to the diagonal of the equilibrated matrix, factors without pivoting, refines against the original matrix and accepts or refuses on the original system. A singular matrix is refused, even with a consistent right-hand side, by inverse iteration with the regularized matrix (a singular Â gives it an eigenvalue within δ of zero). Systems with `‖Â⁻¹‖` beyond about 10⁶ are refused: a documented limit of the regularization. The signs of D are those of the regularized matrix, not the inertia of A. A general indefinite solve with delayed pivoting stays a later goal ([Phase 1](#phase-1-elements-solvers-and-dc-conduction)) ([3d](conformance.md#3d-regularized-quasidefinite-ldl-factorization)) | It reuses the verified simplicial factorization and covers the release's saddle point systems, whose sign structure the physics knows; pivoting with delayed pivots needs a frontal factorization that the release does not otherwise need. |
+| Sparse backward error | Decided on 2 December 2026: the direct solvers and the conformance criterion C3 use the backward error of Arioli, Demmel and Duff (1989), ω = max(ω₁, ω₂). A row whose componentwise denominator (\|A\|\|x\|+\|b\|)ᵢ is at most τᵢ = 1000 n u (‖Aᵢ‖∞ ‖x‖∞ + \|bᵢ\|) is measured by ω₂, with the denominator (\|A\|\|x\|)ᵢ + ‖Aᵢ‖∞ ‖x‖∞, and reported in `backward_error_omega2`; τᵢ is formed with its small factor first, so that it overflows only when its exact value does, and a denominator that overflows is replaced by `f64::MAX`, which understates it and keeps the ratio an upper bound (3 December 2026) | With the componentwise error of DGERFS alone, a homogeneous constraint row such as x_v = 0 gives ω = 1 for any rounding-sized x_v, so a correct constraint system could never be accepted; the specification of HSL MA57 cites the same paper for its error estimates. |
+| Near-singular systems | A direct solve with RCOND < ε is refused with no field, instead of returning x with a warning as LAPACK DGESVX does ([decision 4](conformance.md#5-decisions)). RCOND is estimated for the symmetrically equilibrated matrix, as LAPACK DPOSVX does after equilibration, so a badly scaled but well-posed matrix is not refused ([3c](conformance.md#3c-simplicial-ldl-factorization)) | It follows the rule that a run returns no field from a stage that did not converge. |
 | Determinism oracle | SHA-256 golden hashes, bitwise equal natively and under WASI, for problems generated with +, −, ×, ÷ and sqrt only; problems that use transcendentals get a stated tolerance ([decision 5](conformance.md#5-decisions)) | Rust and WebAssembly guarantee bitwise results for these operations and not for `sin`, `exp`, `powf` or `hypot`; `hypot` was measured to differ between the native and the WASI build. |
 | Symbolic pattern | The structural pattern of the element graph, kept even where entries assemble to exactly 0.0, as `SparseAssembly` already stores it ([decision 6](conformance.md#5-decisions)) | The ordering and the fill then do not depend on values or cancellation, so they can be checked exactly. |
 | Collection matrices | The SuiteSparse CI list, fetched as a cache pinned by SHA-256 once `sparse.tamu.edu` is reachable, never inside a published crate; informative only, the roadmap's exit criteria stay on CAEKit's own models ([decisions 7 and 9](conformance.md#5-decisions)) | The matrices are CC-BY 4.0 and the collection publishes no hashes, so CAEKit pins its own. |

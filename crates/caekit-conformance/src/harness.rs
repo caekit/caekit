@@ -1,6 +1,6 @@
 //! The harness: a solver under test, a suite problem, and the verdict on one run.
 
-use caekit_numerics::{Convergence, LinearSettings, StopReason};
+use caekit_numerics::{Convergence, LinearSettings, Permutation, StopReason, UnknownSign};
 
 use crate::criteria::{
     Check, Criterion, LAPACK_EPS, THRESH, componentwise_backward_error, componentwise_ratio,
@@ -114,6 +114,106 @@ impl ConformanceSolver for JacobiPcg {
             x,
             convergence,
             breakdown_pivot: None,
+        }
+    }
+}
+
+/// The simplicial LDLᵀ direct solve of `caekit-numerics` ([`caekit_numerics::SparseAssembly::solve_direct`]),
+/// with refinement, its condition estimate and its own acceptance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ldlt {
+    /// In the approximate minimum degree order, as models use it.
+    ApproximateMinimumDegree,
+    /// In the natural order, so that a zero pivot appears where elimination without pivoting
+    /// meets it, the index that [`Problem::singular_pivot`] predicts (C8).
+    Natural,
+}
+
+impl ConformanceSolver for Ldlt {
+    fn kind(&self) -> SolverKind {
+        SolverKind::Direct
+    }
+
+    fn solve(&self, matrix: &SparseMatrix, rhs: &[f64]) -> Run {
+        let assembly = matrix.to_assembly();
+        let (x, convergence) = match self {
+            Self::ApproximateMinimumDegree => assembly.solve_direct(rhs, "conformance", "1"),
+            Self::Natural => assembly.solve_direct_ordered(
+                rhs,
+                Permutation::identity(matrix.size()),
+                "conformance",
+                "1",
+            ),
+        };
+        Run {
+            breakdown_pivot: convergence.pivot_breakdown_row,
+            x,
+            convergence,
+        }
+    }
+}
+
+/// The regularized quasidefinite LDLᵀ of `caekit-numerics`
+/// ([`caekit_numerics::SparseAssembly::solve_quasidefinite`]) with the signs of the unknowns of
+/// one problem, which the caller must know.
+#[derive(Debug, Clone)]
+pub struct QuasidefiniteLdlt {
+    /// The sign of each unknown; it must have one entry per row of the problem.
+    pub signs: Vec<UnknownSign>,
+}
+
+impl ConformanceSolver for QuasidefiniteLdlt {
+    fn kind(&self) -> SolverKind {
+        SolverKind::Direct
+    }
+
+    fn solve(&self, matrix: &SparseMatrix, rhs: &[f64]) -> Run {
+        let (x, convergence) =
+            matrix
+                .to_assembly()
+                .solve_quasidefinite(rhs, &self.signs, "conformance", "1");
+        Run {
+            breakdown_pivot: convergence.pivot_breakdown_row,
+            x,
+            convergence,
+        }
+    }
+}
+
+/// The sparse LU of `caekit-numerics` ([`caekit_numerics::SparseAssembly::solve_lu`]), with
+/// threshold partial pivoting, refinement, its condition estimate, its singularity test and its
+/// own acceptance. A refusal at a column without a pivot reports that column as the breakdown
+/// pivot (C8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lu {
+    /// In the approximate minimum degree order of the pattern of `AᵀA`, as models use it.
+    ApproximateMinimumDegree,
+    /// In the natural column order, so that a column without a pivot is the first column that
+    /// is linearly dependent on the columns before it, the index [`Problem::singular_pivot`]
+    /// gives for the problems of C8.
+    Natural,
+}
+
+impl ConformanceSolver for Lu {
+    fn kind(&self) -> SolverKind {
+        SolverKind::Direct
+    }
+
+    fn solve(&self, matrix: &SparseMatrix, rhs: &[f64]) -> Run {
+        let assembly = matrix.to_assembly();
+        let (x, convergence) = match self {
+            Self::ApproximateMinimumDegree => assembly.solve_lu(rhs, "conformance", "1"),
+            Self::Natural => assembly.solve_lu_ordered(
+                rhs,
+                Permutation::identity(matrix.size()),
+                "conformance",
+                "1",
+            ),
+        };
+        Run {
+            breakdown_pivot: convergence.pivot_breakdown_column,
+            x,
+            convergence,
         }
     }
 }

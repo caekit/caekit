@@ -255,6 +255,67 @@ impl SparseMatrix {
             .collect()
     }
 
+    /// An upper bound on the exact `‖b − A x‖∞`: the largest `|rᵢ| + eᵢ`, where `r` is
+    /// [`SparseMatrix::residual`] and `e` is [`SparseMatrix::residual_rounding_bounds`]. The one
+    /// rounding of each sum `|rᵢ| + eᵢ`, a relative `ε/2`, is left to the margin of the caller.
+    ///
+    /// # Panics
+    ///
+    /// If `x` or `b` does not have [`SparseMatrix::size`] entries.
+    pub fn residual_norm_inf_bound(&self, x: &[f64], b: &[f64]) -> f64 {
+        let residual = self.residual(x, b);
+        let rounding = self.residual_rounding_bounds(x, b);
+        vector_norm_inf(
+            &residual
+                .iter()
+                .zip(&rounding)
+                .map(|(r, e)| r.abs() + e)
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    /// A rigorous upper bound on `‖A⁻¹‖∞` from approximate inverse columns, or `None`.
+    ///
+    /// `column(j)` returns an approximation `xⱼ` of `A⁻¹ eⱼ`, from any solver; `None` aborts.
+    /// With `X = [x₀ … xₙ₋₁]` and `R = I − A X`, `A X = I − R`, so `A⁻¹ = X (I − R)⁻¹` and
+    /// `‖A⁻¹‖∞ ≤ ‖X‖∞ / (1 − ‖R‖∞)` whenever `‖R‖∞ < 1` (Higham 2002, section 14.1). `‖R‖∞` is
+    /// bounded above by the row sums of `|rᵢⱼ| + eᵢⱼ`, the computed residuals plus their
+    /// [rounding bounds](SparseMatrix::residual_rounding_bounds), and both row sums of at most
+    /// `n` terms are enlarged by `1 + 2 n ε` to cover their own rounding. The bound is refused,
+    /// `None`, when `‖R‖∞` reaches 1/2: an inverse that poor gives a bound too loose to use,
+    /// and the limit keeps `1 − ‖R‖∞` far from cancellation. The quotient and the products that
+    /// follow round by a few `ε`, which is left to the margin of the caller.
+    pub fn inverse_norm_inf_upper_bound(
+        &self,
+        mut column: impl FnMut(usize) -> Option<Vec<f64>>,
+    ) -> Option<f64> {
+        let n = self.size;
+        let mut inverse_rows = vec![0.0_f64; n];
+        let mut residual_rows = vec![0.0_f64; n];
+        let mut unit = vec![0.0; n];
+        for j in 0..n {
+            let x = column(j)?;
+            if x.len() != n {
+                return None;
+            }
+            unit[j] = 1.0;
+            let residual = self.residual(&x, &unit);
+            let rounding = self.residual_rounding_bounds(&x, &unit);
+            unit[j] = 0.0;
+            for i in 0..n {
+                inverse_rows[i] += x[i].abs();
+                residual_rows[i] += residual[i].abs() + rounding[i];
+            }
+        }
+        let slack = 1.0 + 2.0 * n as f64 * f64::EPSILON;
+        let rho = vector_norm_inf(&residual_rows) * slack;
+        if rho.is_nan() || rho >= 0.5 {
+            return None;
+        }
+        let bound = vector_norm_inf(&inverse_rows) * slack / (1.0 - rho);
+        bound.is_finite().then_some(bound)
+    }
+
     /// The 1-norm, the largest absolute column sum; NaN when an entry is NaN.
     pub fn norm_one(&self) -> f64 {
         let mut sums = vec![0.0_f64; self.size];
@@ -296,4 +357,49 @@ pub fn vector_norm_inf(x: &[f64]) -> f64 {
             norm.max(value.abs())
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn diagonal(values: &[f64]) -> SparseMatrix {
+        SparseMatrix::from_triplets(
+            values.len(),
+            values.iter().enumerate().map(|(i, &v)| (i, i, v)),
+        )
+        .expect("indices are in range")
+    }
+
+    #[test]
+    fn the_inverse_norm_bound_covers_the_exact_norm_and_refuses_a_poor_inverse() {
+        let a = diagonal(&[4.0, 0.5, 2.0]);
+        // ‖A⁻¹‖∞ = 2 exactly. An exact inverse has zero computed residuals, but each column adds
+        // its rounding bound 3ε · 2, so ‖R‖∞ ≤ 6ε (1 + 6ε) and the bound is
+        // 2 (1 + 6ε) / (1 − 6ε) ≈ 2 (1 + 12ε) (measured: 12ε), well below the 1e-14 allowed.
+        let exact = |j: usize| {
+            let mut x = vec![0.0; 3];
+            x[j] = 1.0 / a.row(j).1[0];
+            Some(x)
+        };
+        let bound = a.inverse_norm_inf_upper_bound(exact).expect("R is tiny");
+        assert!((2.0..2.0 * (1.0 + 1e-14)).contains(&bound), "{bound}");
+        // A 10 % error in each column gives ‖R‖∞ = 0.1, so the bound is 2.2 / 0.9, up to the
+        // slack and the rounding of the residuals, a few ε, well below the 1e-12 allowed.
+        let perturbed = |j: usize| exact(j).map(|x| x.iter().map(|v| v * 1.1).collect());
+        let bound = a.inverse_norm_inf_upper_bound(perturbed).expect("R = 0.1");
+        assert!(bound >= 2.0 && (bound - 2.2 / 0.9).abs() < 1e-12, "{bound}");
+        // A zero inverse leaves R = I, and an aborted column aborts the bound.
+        assert_eq!(a.inverse_norm_inf_upper_bound(|_| Some(vec![0.0; 3])), None);
+        assert_eq!(a.inverse_norm_inf_upper_bound(|_| None), None);
+        assert_eq!(a.inverse_norm_inf_upper_bound(|_| Some(vec![1.0])), None);
+    }
+
+    #[test]
+    fn the_residual_norm_bound_covers_the_computed_residual() {
+        let a = diagonal(&[3.0, 1.0]);
+        let bound = a.residual_norm_inf_bound(&[1.0, 1.0], &[1.0, 1.0]);
+        // ‖b − A x‖∞ = 2 exactly, enlarged by the rounding bound of row 0, 3ε · 4 + 2⁻¹⁰⁷³.
+        assert!((2.0..2.0 + 1e-14).contains(&bound), "{bound}");
+    }
 }

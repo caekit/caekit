@@ -51,3 +51,68 @@
   with Haynsworth's inertia additivity for the saddle-point family, Weyl's eigenvalue
   inequality and Friedrichs' inequality for the eigenvalue bounds, and LAPACK's first-max
   pivot convention (`IDAMAX`). Each derivation is in the rustdoc of the generator.
+- The fill-reducing ordering of `caekit-numerics` implements the approximate minimum degree
+  algorithm of P. R. Amestoy, T. A. Davis and I. S. Duff, "An approximate minimum degree
+  ordering algorithm", SIAM J. Matrix Anal. Appl. 17(4), 886–905, 1996: the quotient graph,
+  element and aggressive absorption, mass elimination, supervariables and the approximate
+  external degree. Its symbolic analysis builds the elimination tree with Liu's
+  path-compressed algorithm and counts the entries of L along the row subtrees, as
+  J. W. H. Liu, "The role of elimination trees in sparse factorization", SIAM J. Matrix Anal.
+  Appl. 11(1), 134–172, 1990, describes. Both are written from these papers; no code is
+  copied from the AMD package (BSD-3-Clause) or from CSparse and LDL (LGPL-2.1+) of
+  SuiteSparse.
+- The simplicial LDLᵀ of `caekit-numerics` computes each row of L by a sparse triangular solve
+  along the row subtree of the elimination tree, the up-looking method described in T. A.
+  Davis, *Direct Methods for Sparse Linear Systems*, SIAM 2006, chapter 4, and T. A. Davis,
+  "Algorithm 849: A concise sparse Cholesky factorization package", ACM Trans. Math. Softw.
+  31(4), 587–591, 2005. It is written from those descriptions; the LDL code that the latter
+  publishes (LGPL-2.1+) is not used. Its refinement follows LAPACK `SRC/dgerfs.f`, its
+  acceptance the ratio of `TESTING/LIN/dget07.f` with the threshold of `TESTING/dtest.in`, and
+  its equilibration `SRC/dpoequ.f` and `dposvx.f` (modified BSD), each re-implemented from the
+  routine. The condition estimate implements W. W. Hager, "Condition estimates", SIAM J. Sci.
+  Stat. Comput. 5(2), 311–316, 1984, with the refinements of N. J. Higham, "FORTRAN codes for
+  estimating the one-norm of a real or complex matrix, with applications to condition
+  estimation", ACM Trans. Math. Softw. 14(4), 381–396, 1988.
+- The regularized quasidefinite LDLᵀ of `caekit-numerics` rests on R. J. Vanderbei,
+  "Symmetric quasidefinite matrices", SIAM J. Optim. 5(1), 100–113, 1995 (the factorization
+  exists in every symmetric order), P. E. Gill, M. A. Saunders and J. R. Shinnerl, "On the
+  stability of Cholesky factorization for symmetric quasidefinite systems", SIAM J. Matrix
+  Anal. Appl. 17(1), 35–46, 1996, and M. A. Saunders, "Cholesky-based methods for sparse least
+  squares: the benefits of regularization", in *Linear and Nonlinear Conjugate Gradient-Related
+  Methods*, eds. L. Adams and J. L. Nazareth, SIAM, 1996, pp. 92–100 (regularization of
+  quasidefinite systems). The value δ = 2⁻²⁶ and its removal by refinement against the original
+  matrix are CAEKit's choice, justified and measured in docs/conformance.md, section 3d, not
+  taken from that chapter. The singularity test uses Weyl's inequality for the eigenvalues of
+  symmetric matrices and inverse iteration, both standard. The backward error of the direct solves and of the conformance
+  criterion C3 is that of M. Arioli, J. W. Demmel and I. S. Duff, "Solving sparse linear
+  systems with sparse backward error", SIAM J. Matrix Anal. Appl. 10(2), 165–190, 1989, with
+  their factor 1000 in the threshold. Each is implemented from the description; no code is
+  copied.
+- The sparse LU of `caekit-numerics` is the left-looking factorization of J. R. Gilbert and
+  T. Peierls, "Sparse partial pivoting in time proportional to arithmetic operations", SIAM J.
+  Sci. Stat. Comput. 9(5), 862–874, 1988 (DOI 10.1137/0909058), with its columns ordered by
+  the pattern of AᵀA, whose Cholesky factor bounds the LU factors under row pivoting (A. George
+  and E. G. Ng, "An implementation of Gaussian elimination with partial pivoting for sparse
+  systems", SIAM J. Sci. Stat. Comput. 6(2), 390–409, 1985, DOI 10.1137/0906028; see also
+  their "Symbolic factorization for sparse Gaussian elimination with partial pivoting", SIAM
+  J. Sci. Stat. Comput. 8(6), 877–898, 1987, DOI 10.1137/0908072). Its singularity test adapts
+  the backward error bound of LU factorization, `|ΔA| ≤ γₙ |L̂||Û|`, of N. J. Higham, *Accuracy
+  and Stability of Numerical Algorithms*, 2nd ed., SIAM 2002, theorem 9.3: the sparse form with
+  γₘ, m the largest number of entries in a row of L, is CAEKit's, because each entry of L and
+  U is an inner product of at most m terms (docs/conformance.md, section 3e). The reciprocal
+  pivot growth is that of LAPACK `dgesvx.f`; the power-of-two equilibration follows the idea
+  of LAPACK `dgeequb.f`, which was not opened. It is written from these descriptions; no code
+  of CSparse, KLU or UMFPACK (LGPL or GPL) is used. The bibliographic data of the three papers
+  were checked against index records (the SIAM DOI pages and their abstracts) in an
+  independent review on 3 December 2026, which moved the AᵀA result from the 1987 paper to
+  the 1985 one; the publications themselves were not opened. The numbering and statement of
+  Higham's theorem 9.3, and of the lemma 8.4 that its proof uses, were checked only through
+  secondary sources that cite them.
+- The bibliographic data of the papers cited for the direct solver were checked in an
+  independent review on 2 December 2026: against the BibTeX files of SuiteSparse (AMD, LDL,
+  CHOLMOD), the reference blocks of the Reference-LAPACK routines and the DOI records found by
+  search, and every title, author, journal, volume, issue, page range and year matched. The
+  LAPACK routines (dgerfs.f, dget07.f, dtest.in, dpoequ.f, dposvx.f, dlacn2.f, dgesvx.f) and the
+  licences (AMD BSD-3-Clause; LDL and CSparse LGPL-2.1+; LAPACK modified BSD) were checked in
+  the files themselves. Not checked against the full text, which could not be reached: the
+  factor 1000 and the denominator of ω₂ in Arioli, Demmel and Duff, taken as recalled.

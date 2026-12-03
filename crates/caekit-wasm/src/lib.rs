@@ -65,6 +65,20 @@ export interface Convergence {
   residual_l2_history: number[];
   final_true_residual_l2: number | null;
   diagnostic?: string;
+  /** Direct solve only: the row of the system whose pivot was not positive. */
+  pivot_breakdown_row?: number;
+  /** Direct solve only: the estimated reciprocal condition number of the equilibrated matrix. */
+  reciprocal_condition_estimate?: number;
+  /** Direct solve only: the sparse backward error max(ω₁, ω₂) of the returned vector. */
+  componentwise_backward_error?: number;
+  /** Regularized quasidefinite direct solve only: the static regularization of the equilibrated matrix. */
+  static_regularization?: number;
+  /** Direct solve only: the part ω₂ of the sparse backward error (Arioli, Demmel and Duff 1989). */
+  backward_error_omega2?: number;
+  /** LU solve only: the column of the system without a nonzero pivot candidate. */
+  pivot_breakdown_column?: number;
+  /** LU solve only: the reciprocal pivot growth of the equilibrated matrix, report-only. */
+  reciprocal_pivot_growth?: number;
 }
 
 /** Signed terms of a conservation balance and their signed sum. */

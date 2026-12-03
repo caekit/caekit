@@ -4,6 +4,26 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "system-capture")]
+pub mod capture;
+mod direct;
+mod lu;
+mod ordering;
+mod quasidefinite;
+mod symbolic;
+
+pub use direct::{
+    ACCEPTANCE_THRESHOLD, FactorizationError, LdltFactorization, MAX_REFINEMENT_STEPS,
+    RefinedSolution, SPARSE_BACKWARD_ERROR_FACTOR, UNIT_ROUNDOFF,
+};
+pub use lu::{LU_SINGULARITY_BAND, LU_SINGULARITY_ITERATIONS, LuFactorization, PIVOT_THRESHOLD};
+pub use ordering::{InvalidStructure, Permutation, SymmetricPattern, approximate_minimum_degree};
+pub use quasidefinite::{
+    MAX_REGULARIZED_REFINEMENT_STEPS, SINGULARITY_GROWTH_LIMIT, SINGULARITY_ITERATIONS,
+    STATIC_REGULARIZATION, UnknownSign,
+};
+pub use symbolic::SymbolicFactorization;
+
 /// Stopping settings of the iterative linear solver, read from a model's `linear_solver` object.
 ///
 /// A solve converges when the 2-norm of its residual is at most
@@ -105,22 +125,27 @@ pub enum StopReason {
 pub struct Convergence {
     /// Name of the stage, chosen by the calling solver, for example `solid_heat_conduction`.
     pub stage: String,
-    /// Identifier of the iterative method, for example `jacobi_preconditioned_conjugate_gradient`.
+    /// Identifier of the method, for example `jacobi_preconditioned_conjugate_gradient` or
+    /// `simplicial_ldlt`.
     pub algorithm: String,
     /// Why the stage stopped.
     pub stop_reason: StopReason,
     /// Number of iterations carried out; zero when the initial residual already met the threshold
-    /// or the stage broke down before iterating.
+    /// or the stage broke down before iterating. For a direct solve, the number of refinement
+    /// steps after the initial solve.
     pub iterations: usize,
     /// Unit of the residual norms and of the threshold, as text, for example `W`, `N` or `Pa`.
     pub residual_unit: String,
-    /// Residual norm at or below which the stage counts as converged: the larger of the absolute
-    /// tolerance and the relative tolerance times the initial residual norm. `None` (JSON `null`)
-    /// when the stage broke down before the threshold was formed.
+    /// Residual norm that the residual must not exceed for the stage to converge. For an
+    /// iterative stage it is the whole test: the larger of the absolute tolerance and the
+    /// relative tolerance times the initial residual norm. A direct solve also requires its
+    /// pivots, condition estimate and backward errors to pass ([`SparseAssembly::solve_direct`]).
+    /// `None` (JSON `null`) when the stage broke down before the threshold was formed.
     pub residual_threshold: Option<f64>,
     /// Residual norm before the first iteration, followed by the norm after each iteration that
     /// produced a finite one. In the conjugate gradient solve the later entries are norms of the
-    /// recursively updated residual, which can drift from `b − A x`.
+    /// recursively updated residual, which can drift from `b − A x`. For a direct solve, the
+    /// norm of `b − A x` after the initial solve and after each refinement step.
     pub residual_l2_history: Vec<f64>,
     /// Residual norm evaluated directly from the returned iterate, `‖b − A x‖₂` for a linear solve.
     /// `None` (JSON `null`) when it was not evaluated or is not finite.
@@ -129,6 +154,84 @@ pub struct Convergence {
     /// absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostic: Option<String>,
+    /// For a direct solve that stopped at a pivot of `D` that was not of the sign it requires
+    /// (positive for the simplicial solve, the declared sign for the quasidefinite one) or not
+    /// finite:
+    /// the zero-based row of the solved system that the pivot belongs to, in the numbering of
+    /// the system, not of the elimination order. The key is omitted from JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot_breakdown_row: Option<usize>,
+    /// For a direct solve whose factorization completed: the estimate of the reciprocal
+    /// condition number in the 1-norm of the symmetrically equilibrated matrix `S A S`,
+    /// dimensionless, with `S = diag(1/√aᵢᵢ)` for the simplicial solve and
+    /// `S = diag(1/√maxⱼ|aᵢⱼ|)` for the quasidefinite one. In exact arithmetic the estimate of the norm of the
+    /// inverse is a lower bound, so this would be an upper bound of the true value; computed from
+    /// rounded factors it can fall on either side near 2⁻⁵³ (docs/conformance.md, section 3c). A
+    /// value below 2⁻⁵³ refuses the solve. The key is omitted from JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reciprocal_condition_estimate: Option<f64>,
+    /// For a direct solve that produced an answer: the sparse backward error `ω = max(ω₁, ω₂)`
+    /// of Arioli, Demmel and Duff (1989) of the returned iterate (the first with the smallest
+    /// ω, not always the last of `residual_l2_history`), dimensionless, recomputed from
+    /// every stored entry of the matrix. `ω₁ = maxᵢ |b − A x|ᵢ / (|A| |x| + |b|)ᵢ` over the rows
+    /// whose denominator exceeds `τᵢ = 1000 n u (‖Aᵢ‖∞ ‖x‖∞ + |bᵢ|)`, the componentwise error of
+    /// Oettli and Prager; `ω₂ = maxᵢ |b − A x|ᵢ / ((|A| |x|)ᵢ + ‖Aᵢ‖∞ ‖x‖∞)` over the others. A
+    /// denominator that overflows is replaced by `f64::MAX`, so ω is then an upper bound.
+    /// A row with a zero residual counts 0. The key is omitted from JSON when absent or not
+    /// finite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub componentwise_backward_error: Option<f64>,
+    /// For a regularized quasidefinite direct solve whose factorization completed: the static
+    /// regularization δ added to the diagonal of the equilibrated matrix with the sign of each
+    /// unknown, dimensionless ([`SparseAssembly::solve_quasidefinite`]). The answer is refined
+    /// against the unregularized matrix. The key is omitted from JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub static_regularization: Option<f64>,
+    /// For a direct solve that produced an answer: `ω₂` alone, the part of
+    /// `componentwise_backward_error` from the rows whose componentwise denominator is below
+    /// `τᵢ`, 0 when there is none. A positive value means that the backward perturbation of
+    /// those rows also changes entries that are zero in `A`. The key is omitted from JSON when
+    /// absent or not finite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backward_error_omega2: Option<f64>,
+    /// For an LU solve that stopped at a column without a nonzero pivot candidate: the
+    /// zero-based column of the solved system, in its numbering. In the natural column order it
+    /// is the first column that is linearly dependent on the columns before it. The key is
+    /// omitted from JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot_breakdown_column: Option<usize>,
+    /// For an LU solve whose factorization completed: the reciprocal pivot growth of LAPACK
+    /// DGESVX, `minⱼ maxᵢ|(P Â Q)ᵢⱼ| / maxᵢ|Uᵢⱼ|` on the equilibrated matrix, dimensionless; below
+    /// 1 when elimination grew the entries. Report-only: it explains an inaccurate factor and
+    /// does not decide convergence. The key is omitted from JSON when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reciprocal_pivot_growth: Option<f64>,
+}
+
+impl Convergence {
+    /// A record of a stage that has not yet run: [`StopReason::NumericalBreakdown`], zero
+    /// iterations, no threshold, no residuals and no optional field. A solver fills it in as it
+    /// proceeds, so a stage that stops early keeps the evidence gathered up to that point.
+    pub fn new(stage: &str, algorithm: &str, residual_unit: &str) -> Self {
+        Self {
+            stage: stage.to_owned(),
+            algorithm: algorithm.to_owned(),
+            stop_reason: StopReason::NumericalBreakdown,
+            iterations: 0,
+            residual_unit: residual_unit.to_owned(),
+            residual_threshold: None,
+            residual_l2_history: Vec::new(),
+            final_true_residual_l2: None,
+            diagnostic: None,
+            pivot_breakdown_row: None,
+            reciprocal_condition_estimate: None,
+            componentwise_backward_error: None,
+            static_regularization: None,
+            backward_error_omega2: None,
+            pivot_breakdown_column: None,
+            reciprocal_pivot_growth: None,
+        }
+    }
 }
 
 /// Sparse triplet accumulation with deterministic row and column ordering.
@@ -141,7 +244,7 @@ pub struct Convergence {
 /// which leaves the product with any finite vector unchanged, because `0.0 * x` is a zero for
 /// every finite `x`.
 pub struct SparseAssembly {
-    rows: Vec<BTreeMap<usize, f64>>,
+    pub(crate) rows: Vec<BTreeMap<usize, f64>>,
     invalid: bool,
 }
 
@@ -167,6 +270,26 @@ impl SparseAssembly {
         *self.rows[row].entry(column).or_default() += entry;
     }
 
+    /// The symmetrized structural pattern of the assembled positions: every position passed to
+    /// [`SparseAssembly::add`] with an index in range, including those whose value accumulated
+    /// to exactly 0.0.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidStructure::InvalidAssembly`] when an earlier `add` named an index out of range.
+    pub fn pattern(&self) -> Result<SymmetricPattern, InvalidStructure> {
+        if self.invalid {
+            return Err(InvalidStructure::InvalidAssembly);
+        }
+        SymmetricPattern::from_positions(
+            self.rows.len(),
+            self.rows
+                .iter()
+                .enumerate()
+                .flat_map(|(row, entries)| entries.keys().map(move |&column| (row, column))),
+        )
+    }
+
     /// Invalid indices, dimensions or settings produce a numerical breakdown at iteration zero.
     pub fn solve(
         self,
@@ -175,21 +298,23 @@ impl SparseAssembly {
         stage: &str,
         residual_unit: &str,
     ) -> (Vec<f64>, Convergence) {
-        let stats = Convergence {
-            stage: stage.to_owned(),
-            algorithm: "jacobi_preconditioned_conjugate_gradient".to_owned(),
-            stop_reason: StopReason::NumericalBreakdown,
-            iterations: 0,
-            residual_unit: residual_unit.to_owned(),
-            residual_threshold: None,
-            residual_l2_history: Vec::new(),
-            final_true_residual_l2: None,
-            diagnostic: None,
-        };
+        let stats = Convergence::new(
+            stage,
+            "jacobi_preconditioned_conjugate_gradient",
+            residual_unit,
+        );
         if self.invalid || rhs.len() != self.rows.len() || settings.validate().is_err() {
             return (vec![0.0; self.rows.len()], stats);
         }
-        pcg(&CsrMatrix::from_rows(self.rows), rhs, settings, stats)
+        // Cloned before `from_rows` consumes the rows, only while a capture is active.
+        #[cfg(feature = "system-capture")]
+        let captured = capture::is_active().then(|| self.rows.clone());
+        let (x, stats) = pcg(&CsrMatrix::from_rows(self.rows), rhs, settings, stats);
+        #[cfg(feature = "system-capture")]
+        if let Some(rows) = captured {
+            capture::record(&rows, rhs, &x, &stats);
+        }
+        (x, stats)
     }
 }
 

@@ -36,6 +36,55 @@ version 1 of the model document keeps its meaning across all of them.
   wall time of parsing, solving and writing the report, the iterations of each stage, the
   peak resident memory of the process on Linux and the environment, and it rejects a run whose report differs between
   repetitions. The method and the first results are in `docs/benchmarks.md`.
+- `caekit-numerics`: the structural steps of a sparse direct solver. `SymmetricPattern`
+  (also from `SparseAssembly::pattern`) holds the symmetrized structural pattern,
+  `approximate_minimum_degree` computes a fill-reducing `Permutation`, and
+  `SymbolicFactorization` gives the elimination tree and the column counts of the factor.
+  They use integer arithmetic only and are bitwise identical natively and under WASI.
+- `caekit-numerics`: `SparseAssembly::solve_direct` and `LdltFactorization`, a simplicial
+  LDLᵀ direct solve of symmetric positive definite systems with refinement by the rule of
+  LAPACK DGERFS, a condition estimate of the equilibrated matrix (Higham's algorithm, as
+  LAPACK DLACN2), and acceptance by the componentwise backward error and the normwise ratios
+  of LAPACK, all on the original system. A row solved exactly counts 0 in the componentwise
+  backward error, here and in the conformance suite's C3. A pivot that is not positive, an estimated reciprocal
+  condition number below 2⁻⁵³ or an inaccurate answer refuses the solve with no field. No
+  physics kind uses it yet. `caekit-bench --direct` measures every stage on generated
+  matrices. On every system that the reference models solve with the conjugate gradient, it
+  agrees with the conjugate gradient within a rigorous bound.
+- `caekit-numerics`: the feature `system-capture`, off by default and for tests only, whose
+  `capture` records the systems that the conjugate gradient solves on the calling thread. It
+  never changes a result.
+- `caekit-numerics`: `SparseAssembly::solve_quasidefinite` and `UnknownSign`, a regularized
+  quasidefinite LDLᵀ for symmetric indefinite systems whose unknowns the caller declares
+  positive or negative, such as saddle point and constraint systems. It refines and judges the
+  answer on the original system, and refuses a singular system even with a consistent
+  right-hand side, by inverse iteration with the regularized matrix. Systems whose
+  equilibrated inverse exceeds about 10⁶ in norm are refused: a documented limit of the
+  regularization. No physics kind uses it yet; `caekit-bench --direct` measures it on
+  generated saddle point systems.
+- `caekit-numerics`: `SparseAssembly::solve_lu`, `solve_lu_ordered`, `lu_column_order` and
+  `LuFactorization`, a left-looking sparse LU with threshold partial pivoting for square,
+  possibly nonsymmetric systems, with power-of-two equilibration, the column order of the
+  pattern of AᵀA, refinement and acceptance on the original system, an RCOND estimate from
+  solves with A and Aᵀ, and a singularity test against the backward-error bound of the
+  factors. `FactorizationError` gains `ColumnBreakdown` and `Growth`; the record gains the
+  optional fields `pivot_breakdown_column` and `reciprocal_pivot_growth`. No physics kind uses
+  it yet; `caekit-bench --direct` measures it. Each entry of `Â` is scaled by one exact power
+  of two, so an entry far below its row's largest no longer switches the equilibration off.
+  The singularity tests of the LU and the quasidefinite solve form their start vector in
+  binary64, so wasm32 agrees with native, and no longer overflows, beyond 65 535 unknowns.
+- The direct solves and the conformance criterion C3 use the sparse backward error of
+  Arioli, Demmel and Duff (ω = max(ω₁, ω₂)), so that a homogeneous constraint row no longer
+  pins ω at 1. τᵢ is formed so that it overflows only when its exact value does, and a
+  denominator that overflows is replaced by `f64::MAX`, an underestimate, so that ω stays an
+  upper bound: a representable answer near the overflow threshold is no longer refused with a
+  NaN ω, and a wrong one is still refused. The optional record fields `backward_error_omega2` and
+  `static_regularization` report its second part and the regularization.
+- `Convergence::new`, and the optional record fields `pivot_breakdown_row`,
+  `reciprocal_condition_estimate` and `componentwise_backward_error` of a direct solve in the
+  run report and its TypeScript declarations. They are omitted when they do not apply, so
+  existing reports do not change. Code that builds a `Convergence` with a struct literal must
+  set them.
 - `caekit-conformance`, an unpublished conformance suite of the core layer. It judges every
   solver run on a generated problem from the original matrix as a verified answer, an
   honest refusal or a wrong answer, with acceptance ratios taken from the LAPACK test

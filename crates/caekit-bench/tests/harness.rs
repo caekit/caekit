@@ -1,5 +1,6 @@
 //! The `caekit-bench` executable on the reference models: the JSON result document, the
-//! Markdown table, and the exit codes for bad arguments and bad models.
+//! Markdown table, and the exit codes for bad arguments and bad models; and its `--direct`
+//! mode on generated matrices.
 //!
 //! The harness starts child processes, which WASI cannot do, so these tests are native only,
 //! like the command-line tests.
@@ -236,7 +237,118 @@ fn help_names_the_options() {
     let output = bench(&["--help"]);
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
-    for option in ["--repeat", "--warmup", "--json", "--release"] {
+    for option in ["--repeat", "--warmup", "--json", "--direct", "--release"] {
         assert!(help.contains(option), "{help}");
     }
+}
+
+#[test]
+fn direct_records_the_factor_and_the_refinement() {
+    let output = bench(&[
+        "--direct", "--repeat", "2", "--warmup", "0", "--json", "g1-k16",
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let result: Value = serde_json::from_slice(&output.stdout).expect("JSON result document");
+    assert_eq!(result["schema_version"], 1);
+    assert_eq!(result["repeat"], 2);
+    let [case] = result["cases"].as_array().expect("cases list").as_slice() else {
+        panic!("one case was measured: {result}");
+    };
+    // The same integers as the golden values of the conformance suite (tests/ordering.rs).
+    assert_eq!(case["case"], "g1-k16");
+    assert_eq!(case["size"], 3375);
+    assert_eq!(case["pattern_edges"], 21014);
+    assert_eq!(case["factor_lower_entries"], 404731);
+    assert!(
+        case["refinement_steps"]
+            .as_u64()
+            .is_some_and(|steps| steps <= 5)
+    );
+    let steps: Vec<&str> = case["timings"]
+        .as_array()
+        .expect("timings list")
+        .iter()
+        .map(|timing| timing["step"].as_str().expect("step name"))
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            "pattern",
+            "order",
+            "analyze",
+            "factor",
+            "refine",
+            "solve_direct"
+        ]
+    );
+
+    let table = bench(&["--direct", "--repeat", "1", "--warmup", "0", "g3-k16"]);
+    assert!(table.status.success(), "{}", stderr(&table));
+    let table = String::from_utf8(table.stdout).expect("UTF-8 table");
+    assert!(
+        table.contains("| G3 five-tet Laplacian, k = 16 (`g3-k16`) | 3375 | 18270 | 211246 |"),
+        "{table}"
+    );
+}
+
+#[test]
+fn direct_rejects_an_unknown_case() {
+    let output = bench(&["--direct", "g1-k99"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("unknown direct-solver case g1-k99"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn direct_measures_a_quasidefinite_case() {
+    let output = bench(&[
+        "--direct", "--repeat", "1", "--warmup", "0", "--json", "g5-k8",
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let result: Value = serde_json::from_slice(&output.stdout).expect("JSON result document");
+    let [case] = result["cases"].as_array().expect("cases list").as_slice() else {
+        panic!("one case was measured: {result}");
+    };
+    assert_eq!(case["case"], "g5-k8");
+    assert_eq!(case["size"], 1115);
+    let steps: Vec<&str> = case["timings"]
+        .as_array()
+        .expect("timings list")
+        .iter()
+        .map(|timing| timing["step"].as_str().expect("step name"))
+        .collect();
+    assert_eq!(
+        steps,
+        ["pattern", "order", "analyze", "solve_quasidefinite"]
+    );
+}
+
+#[test]
+fn direct_measures_an_lu_case() {
+    let output = bench(&[
+        "--direct",
+        "--repeat",
+        "1",
+        "--warmup",
+        "0",
+        "--json",
+        "g11-m10000",
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let result: Value = serde_json::from_slice(&output.stdout).expect("JSON result document");
+    let [case] = result["cases"].as_array().expect("cases list").as_slice() else {
+        panic!("one case was measured: {result}");
+    };
+    assert_eq!(case["case"], "g11-m10000");
+    assert_eq!(case["size"], 20000);
+    let steps: Vec<&str> = case["timings"]
+        .as_array()
+        .expect("timings list")
+        .iter()
+        .map(|timing| timing["step"].as_str().expect("step name"))
+        .collect();
+    assert_eq!(steps, ["order", "factor", "refine", "solve_lu"]);
 }

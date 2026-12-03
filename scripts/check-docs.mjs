@@ -94,6 +94,9 @@ for (const variant of kinds) {
   if (!read("crates/caekit/tests/model_identity.rs").includes(`"../../../examples/${kind}.json"`)) {
     problem(`crates/caekit/tests/model_identity.rs does not freeze the digest of ${example}`);
   }
+  if (!read("crates/caekit/tests/direct_agreement.rs").includes(`"../../../examples/${kind}.json"`)) {
+    problem(`crates/caekit/tests/direct_agreement.rs does not compare the direct solver on ${example}`);
+  }
   if (!readme.includes(`(${page})`) || !readme.includes(`\`${kind}\``)) {
     problem(`README.md: the physics table has no row for \`${kind}\` that links ${page}`);
   }
