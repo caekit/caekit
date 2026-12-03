@@ -291,13 +291,8 @@ for (const [, include] of doctests.matchAll(/include_str!\("([^"]+)"\)/g)) {
 if (requireFile("CHANGELOG.md", "release notes come from it") && !/^## \[Unreleased\]$/m.test(read("CHANGELOG.md"))) {
   problem("CHANGELOG.md has no '## [Unreleased]' section");
 }
-// CLAUDE.md imports AGENTS.md and may add one section on conversation with the maintainer,
-// with no further heading or import; rules for code and documentation live in AGENTS.md alone.
-if (
-  requireFile("CLAUDE.md", "it points Claude Code at AGENTS.md") &&
-  !/^@AGENTS\.md\n(\n## Talking with the maintainer\n(?![\s\S]*\n {0,3}[#@])[\s\S]*)?$/.test(read("CLAUDE.md").trim() + "\n")
-) {
-  problem("CLAUDE.md must contain '@AGENTS.md' and at most the section '## Talking with the maintainer': the rules live in AGENTS.md");
+if (requireFile("CLAUDE.md", "it points Claude Code at AGENTS.md") && read("CLAUDE.md").trim() !== "@AGENTS.md") {
+  problem("CLAUDE.md must contain only '@AGENTS.md': the rules live in one file");
 }
 for (const file of ["AGENTS.md", "CONTRIBUTING.md", "SECURITY.md", "docs/ARCHITECTURE.md", "docs/CAPABILITIES.md", "docs/RELEASING.md", "docs/ROADMAP.md", "docs/VISION.md", "docs/examples.md", "docs/model.md", "docs/provenance.md", "docs/python.md", "docs/wasm.md", "llms.txt"]) {
   requireFile(file, "AGENTS.md refers to it");
