@@ -467,14 +467,17 @@ fn blocks(multiples: &[u32]) -> (SparseMatrix, f64) {
 /// The singularity test at its boundary, against matrices whose smallest singular value is
 /// known in closed form ([`blocks`]). For these factors `β = γ₂ (2 + ε_max)`, about `4u`.
 ///
-/// - Derived: σ_min ≤ β is refused once the inverse iteration has converged; σ_min > 3β is
-///   never refused, because `σ̂ ≥ σ_min(LU) ≥ σ_min − β > 2β`.
-/// - Measured: after the 8 steps, `σ̂ / σ_min` is 1 to six digits when the two smallest singular
-///   values differ by a factor of 1.5 or more, and 1.0079, 1.0146 and 1.0215 for clusters 1 %,
-///   2 % and 10 % apart, where the iteration converges slowest (its rate per step is the squared
-///   ratio of the two). The test allows 1.05. That is the evidence for the convergence the
-///   derivation assumes, not a proof: a start vector with a much smaller component along the
-///   smallest singular vector than these would need more steps.
+/// - Derived, for solves in exact arithmetic: σ_min ≤ β is refused once the inverse iteration
+///   has converged; σ_min > 3β is never refused, because `σ̂ ≥ σ_min(LU) ≥ σ_min − β > 2β`. The
+///   solves of the iteration are rounded, which this derivation does not bound; the test
+///   measures the outcome.
+/// - Measured: after the 8 steps, `σ̂ / σ_min` is 1 to five digits when the two smallest
+///   singular values differ by a factor of 1.5 or more (1.0000118 at exactly 1.5), and 1.0079,
+///   1.0146 and 1.0215 for clusters 1 %, 2 % and 10 % apart, where the iteration converges
+///   slowest (its rate per step is the squared ratio of the two). `MEASURED_RATIOS` pins each
+///   value; the test also bounds every ratio by 1.05. That is the evidence for the convergence
+///   the derivation assumes, not a proof: a start vector with a much smaller component along
+///   the smallest singular vector than these would need more steps.
 #[test]
 fn the_singularity_test_is_reliable_at_its_boundary() {
     let cases: [&[u32]; 12] = [
@@ -491,7 +494,23 @@ fn the_singularity_test_is_reliable_at_its_boundary() {
         &[100, 110, 5000],
         &[100, 101, 5000],
     ];
-    for multiples in cases {
+    // σ̂ / σ_min of each case, to nine decimals, as measured on 3 December 2026. The estimate is
+    // bitwise reproducible on every target, so the tolerance only covers the printed rounding.
+    const MEASURED_RATIOS: [f64; 12] = [
+        1.000_011_770,
+        1.000_000_004,
+        1.014_642_156,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.021_511_181,
+        1.007_868_292,
+    ];
+    for (multiples, measured) in cases.into_iter().zip(MEASURED_RATIOS) {
         let (matrix, sigma) = blocks(multiples);
         let factor =
             LuFactorization::factor(&matrix.to_assembly(), Permutation::identity(matrix.size()))
@@ -514,6 +533,11 @@ fn the_singularity_test_is_reliable_at_its_boundary() {
         assert!(
             estimate <= 1.05 * sigma,
             "{name}: σ̂ / σ_min = {}",
+            estimate / sigma
+        );
+        assert!(
+            (estimate / sigma - measured).abs() <= 5e-10,
+            "{name}: σ̂ / σ_min = {:.9}, recorded {measured}",
             estimate / sigma
         );
         let problem = manufactured_problem(name.clone(), matrix);

@@ -142,7 +142,7 @@ impl StoredMatrix {
     /// is at most `τᵢ = 1000 n u (‖Aᵢ‖∞ ‖x‖∞ + |bᵢ|)`; then it takes `(|A| |x|)ᵢ + ‖Aᵢ‖∞ ‖x‖∞` (the
     /// rows of `ω₂`), whose backward perturbation may also change the zeros of row i. The third
     /// vector marks the rows of `ω₂`. A row whose componentwise denominator is 0 has a zero
-    /// residual and counts as exact either way.
+    /// residual and counts as exact either way. A row whose `τᵢ` overflows keeps `ω₁`.
     pub(crate) fn residual_and_scale(
         &self,
         x: &[f64],
@@ -166,7 +166,9 @@ impl StoredMatrix {
             let componentwise = magnitude + b_row.abs();
             let tau =
                 SPARSE_BACKWARD_ERROR_FACTOR * n as f64 * UNIT_ROUNDOFF * (row_norm + b_row.abs());
-            let is_second = componentwise > 0.0 && componentwise <= tau;
+            // An infinite τᵢ, from an overflowing ‖Aᵢ‖∞ ‖x‖∞, would make the ω₂ denominator
+            // infinite; the row keeps ω₁, whose denominator is the smaller, so the stricter one.
+            let is_second = componentwise > 0.0 && componentwise <= tau && tau.is_finite();
             residual.push(b_row - product);
             denominator.push(if is_second {
                 magnitude + row_norm
@@ -247,6 +249,22 @@ pub(crate) fn componentwise_backward_error(
         omega = omega.max(ratio);
     }
     omega
+}
+
+/// The fixed start vector of the inverse iterations of the singularity tests,
+/// `frac((i + 1)² φ) − 1/2` for `i` in `0..n`, with φ the golden ratio. `(i + 1)²` is formed in
+/// binary64, not in `usize`, so that it cannot overflow on a 32-bit target (where `usize`
+/// overflows from `i + 1 = 65 536`): it is exact up to `2⁵³` and above rounded once, as the
+/// conversion of an exact 64-bit product would be, so every target computes the same bits.
+pub(crate) fn singularity_start_vector(n: usize) -> Vec<f64> {
+    const PHI: f64 = 1.618_033_988_749_895;
+    (0..n)
+        .map(|i| {
+            let k = (i + 1) as f64;
+            let t = k * k * PHI;
+            t - t.floor() - 0.5
+        })
+        .collect()
 }
 
 /// `ω₂` alone: the largest ratio over the rows marked in `second`, 0 when there is none.
@@ -1203,6 +1221,20 @@ mod tests {
             "componentwise_backward_error",
         ] {
             assert!(!json.contains(key), "{json}");
+        }
+    }
+
+    /// Review finding of 3 December 2026: `(i + 1) * (i + 1)` in `usize` overflowed on wasm32
+    /// from `i + 1 = 65 536` (a panic in debug, wrapped values in release). The start vector must
+    /// equal the exact 64-bit square rounded once, on every target.
+    #[test]
+    fn the_singularity_start_vector_has_no_integer_overflow() {
+        const PHI: f64 = 1.618_033_988_749_895;
+        let w = singularity_start_vector(70_001);
+        for i in [0_usize, 1, 65_534, 65_535, 65_536, 70_000] {
+            let k = (i as u64 + 1) * (i as u64 + 1);
+            let t = k as f64 * PHI;
+            assert_eq!(w[i].to_bits(), (t - t.floor() - 0.5).to_bits(), "i = {i}");
         }
     }
 }

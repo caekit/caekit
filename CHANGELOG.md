@@ -65,11 +65,15 @@ version 1 of the model document keeps its meaning across all of them.
   solves with A and Aᵀ, and a singularity test against the backward-error bound of the
   factors. `FactorizationError` gains `ColumnBreakdown` and `Growth`; the record gains the
   optional fields `pivot_breakdown_column` and `reciprocal_pivot_growth`. No physics kind uses
-  it yet; `caekit-bench --direct` measures it.
+  it yet; `caekit-bench --direct` measures it. Each entry of `Â` is scaled by one exact power
+  of two, so an entry far below its row's largest no longer switches the equilibration off.
+  The singularity tests of the LU and the quasidefinite solve form their start vector in
+  binary64, so wasm32 agrees with native, and no longer overflows, beyond 65 535 unknowns.
 - The direct solves and the conformance criterion C3 use the sparse backward error of
   Arioli, Demmel and Duff (ω = max(ω₁, ω₂)), so that a homogeneous constraint row no longer
-  pins ω at 1. The optional record fields `backward_error_omega2` and `static_regularization`
-  report its second part and the regularization.
+  pins ω at 1. A row whose threshold τᵢ overflows keeps ω₁, so such a solve is no longer
+  refused with a NaN ω. The optional record fields `backward_error_omega2` and
+  `static_regularization` report its second part and the regularization.
 - `Convergence::new`, and the optional record fields `pivot_breakdown_row`,
   `reciprocal_condition_estimate` and `componentwise_backward_error` of a direct solve in the
   run report and its TypeScript declarations. They are omitted when they do not apply, so

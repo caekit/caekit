@@ -172,8 +172,9 @@ pub struct Convergence {
     /// of Arioli, Demmel and Duff (1989) of the returned iterate (the first with the smallest
     /// ω, not always the last of `residual_l2_history`), dimensionless, recomputed from
     /// every stored entry of the matrix. `ω₁ = maxᵢ |b − A x|ᵢ / (|A| |x| + |b|)ᵢ` over the rows
-    /// whose denominator exceeds `τᵢ = 1000 n u (‖Aᵢ‖∞ ‖x‖∞ + |bᵢ|)`, the componentwise error of
-    /// Oettli and Prager; `ω₂ = maxᵢ |b − A x|ᵢ / ((|A| |x|)ᵢ + ‖Aᵢ‖∞ ‖x‖∞)` over the others.
+    /// whose denominator exceeds `τᵢ = 1000 n u (‖Aᵢ‖∞ ‖x‖∞ + |bᵢ|)` or whose `τᵢ` overflows,
+    /// the componentwise error of Oettli and Prager; `ω₂ = maxᵢ |b − A x|ᵢ / ((|A| |x|)ᵢ +
+    /// ‖Aᵢ‖∞ ‖x‖∞)` over the others.
     /// A row with a zero residual counts 0. The key is omitted from JSON when absent or not
     /// finite.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -4,7 +4,7 @@
 use crate::direct::{
     ACCEPTANCE_THRESHOLD, FactorizationError, LdltFactorization, StoredMatrix, UNIT_ROUNDOFF,
     backward_error_limit, breakdown, condition_is_acceptable, estimate_inverse_norm_one,
-    normwise_ratios, omega_two, refine_with,
+    normwise_ratios, omega_two, refine_with, singularity_start_vector,
 };
 use crate::{Convergence, SparseAssembly, StopReason, approximate_minimum_degree, norm};
 
@@ -71,13 +71,7 @@ fn inverse_iteration_growth(factor: &LdltFactorization, n: usize) -> Option<f64>
     if n == 0 {
         return None;
     }
-    const PHI: f64 = 1.618_033_988_749_895;
-    let mut w: Vec<f64> = (0..n)
-        .map(|i| {
-            let t = ((i + 1) * (i + 1)) as f64 * PHI;
-            t - t.floor() - 0.5
-        })
-        .collect();
+    let mut w = singularity_start_vector(n);
     let mut growth = 0.0;
     for _ in 0..SINGULARITY_ITERATIONS {
         let w_norm = norm(&w);

@@ -7,7 +7,7 @@ use core::cmp::Ordering;
 use crate::direct::{
     ACCEPTANCE_THRESHOLD, FactorizationError, MAX_REFINEMENT_STEPS, RefinedSolution, StoredMatrix,
     UNIT_ROUNDOFF, backward_error_limit, breakdown, condition_is_acceptable,
-    estimate_inverse_norm_one, normwise_ratios, omega_two, refine_with,
+    estimate_inverse_norm_one, normwise_ratios, omega_two, refine_with, singularity_start_vector,
 };
 use crate::ordering::{InvalidStructure, Permutation, SymmetricPattern};
 use crate::{Convergence, SparseAssembly, StopReason, approximate_minimum_degree, norm};
@@ -26,8 +26,9 @@ pub const LU_SINGULARITY_ITERATIONS: usize = 8;
 
 /// The refusal band of the singularity test of [`SparseAssembly::solve_lu`]: the stage is refused
 /// when the estimated smallest singular value of the computed factors is at most this many times
-/// the backward-error bound β of the factorization. The factor 2 above the derived bound covers
-/// the rounding of the solves inside the inverse iteration.
+/// the backward-error bound β of the factorization. The factor 2 is a margin over β for the
+/// rounding of the solves inside the inverse iteration, which is not bounded: it was chosen, not
+/// derived, and docs/conformance.md, section 3e, measures it at the boundary.
 pub const LU_SINGULARITY_BAND: f64 = 2.0;
 
 const NONE: usize = usize::MAX;
@@ -57,13 +58,31 @@ fn scale_for(largest: f64) -> f64 {
     power_of_two((-binary_exponent(largest)).clamp(-1022, 1022))
 }
 
+/// `value · 2^exponent`, applied in steps of at most `2^±1022` that all move the magnitude in
+/// the same direction, so that every intermediate lies between `value` and the result. The
+/// result is therefore exact whenever it is a normal number, whatever the range of the two
+/// scales that make up `exponent`. A result below the normal range is rounded to a subnormal
+/// number with an absolute error below `2⁻¹⁰⁷⁴`: each step rounds by at most `2⁻¹⁰⁷⁵` and
+/// halves, at least, the error of the steps before it.
+fn scale_by_power_of_two(mut value: f64, mut exponent: i32) -> f64 {
+    while exponent != 0 {
+        let step = exponent.clamp(-1022, 1022);
+        value *= power_of_two(step);
+        exponent -= step;
+    }
+    value
+}
+
 /// The factorization `P Â Q = L U` of the equilibrated matrix `Â = R A C`, with `L` unit lower
 /// triangular, `U` upper triangular, both stored by columns in the elimination order.
 ///
 /// - `R` and `C` are diagonal powers of two (in the manner of LAPACK DGEEQUB): each row of `A` is
-///   scaled so that its largest entry lies in `[1, 2)`, then each column of the result. A
-///   multiplication by a power of two is exact while the result stays a normal number, and the
-///   factorization falls back to `R = C = I` when it would not, so `Â` holds no new rounding.
+///   scaled so that its largest entry lies in `[1, 2)`, then each column of the result, with
+///   the exponents clamped to `±1022` so that both scales are normal numbers. Each entry is
+///   multiplied by its single power `2^(eᵣ + e_c)` in steps of one direction, which is exact
+///   while the entry stays a normal number; an entry of `Â` below the normal range is rounded
+///   with an absolute error below `2⁻¹⁰⁷⁴`. No entry overflows: the scaled row maxima are below
+///   4, and each column's scale brings the largest of them below 2.
 /// - `Q` is the column order, given by the caller ([`SparseAssembly::lu_column_order`]).
 /// - `P` is the row order chosen by threshold partial pivoting with [`PIVOT_THRESHOLD`]: the
 ///   original diagonal entry of a column is its pivot when its magnitude is at least τ times the
@@ -120,7 +139,9 @@ impl Equilibrated {
                 column_max[column] = column_max[column].max((scale * value).abs());
             }
         }
-        let mut column_scale: Vec<f64> = column_max
+        // The column maxima only choose the powers of two; their own rounding, below the normal
+        // range, changes no entry of Â beyond what `scale_by_power_of_two` states.
+        let column_scale: Vec<f64> = column_max
             .iter()
             .map(|&largest| {
                 if largest > 0.0 {
@@ -130,17 +151,8 @@ impl Equilibrated {
                 }
             })
             .collect();
-        // Exactness: every scaled nonzero entry must be a normal number.
-        let exact = (0..n).all(|row| {
-            matrix.row(row).all(|(column, value)| {
-                let scaled = row_scale[row] * value * column_scale[column];
-                value == 0.0 || (scaled.is_finite() && scaled.abs() >= f64::MIN_POSITIVE)
-            })
-        });
-        if !exact {
-            row_scale = vec![1.0; n];
-            column_scale = vec![1.0; n];
-        }
+        let row_exponent: Vec<i32> = row_scale.iter().map(|&r| binary_exponent(r)).collect();
+        let column_exponent: Vec<i32> = column_scale.iter().map(|&c| binary_exponent(c)).collect();
         // Columns: count, then fill in ascending row order.
         let mut counts = vec![0_usize; n];
         for row in 0..n {
@@ -157,11 +169,11 @@ impl Equilibrated {
         let mut rows = vec![0; entries];
         let mut values = vec![0.0; entries];
         let mut next = offsets[..n].to_vec();
-        for (row, &scale) in row_scale.iter().enumerate() {
+        for (row, &exponent) in row_exponent.iter().enumerate() {
             for (column, value) in matrix.row(row) {
                 let p = next[column];
                 rows[p] = row;
-                values[p] = scale * value * column_scale[column];
+                values[p] = scale_by_power_of_two(value, exponent + column_exponent[column]);
                 next[column] += 1;
             }
         }
@@ -288,8 +300,9 @@ impl LuFactorization {
         (&self.row_scale, &self.column_scale)
     }
 
-    /// The rows (positions, ascending in insertion order of the elimination) and values of
-    /// column `position` of `L` below its unit diagonal; `None` beyond the size.
+    /// The rows, as positions in the elimination order, and values of column `position` of `L`
+    /// below its unit diagonal, listed in ascending order of their original rows; `None` beyond
+    /// the size.
     pub fn lower_column(&self, position: usize) -> Option<(&[usize], &[f64])> {
         let start = *self.l_offsets.get(position)?;
         let end = *self.l_offsets.get(position + 1)?;
@@ -479,23 +492,18 @@ impl LuFactorization {
 
     /// An upper bound σ̂ of the smallest singular value of the computed factors `L U`, from
     /// [`LU_SINGULARITY_ITERATIONS`] steps of inverse iteration `w ← (LU)⁻ᵀ (LU)⁻¹ w / ‖·‖₂` from
-    /// the fixed vector `frac((i + 1)² φ) − 1/2`: the growth g of the last step is at most
-    /// `‖(LU)⁻¹‖₂²`, so `σ̂ = 1/√g ≥ σ_min(L U)`, and it approaches `σ_min` as the iteration
-    /// converges, at the squared ratio of the two smallest singular values per step. That 8 steps
-    /// have converged is not proven; docs/conformance.md, section 3e, measures it. +∞ for an
-    /// empty matrix.
+    /// the fixed vector `frac((i + 1)² φ) − 1/2`. With solves in exact arithmetic, the growth g of
+    /// the last step is at most `‖(LU)⁻¹‖₂²`, so `σ̂ = 1/√g ≥ σ_min(L U)`, and σ̂ approaches
+    /// `σ_min` as the iteration converges, at the squared ratio of the two smallest singular
+    /// values per step. The computed solves are rounded, so the computed σ̂ can fall below
+    /// `σ_min(L U)` by an amount this bound does not cover, and that 8 steps have converged is not
+    /// proven; docs/conformance.md, section 3e, measures both. +∞ for an empty matrix.
     pub fn smallest_singular_value_estimate(&self) -> f64 {
         let n = self.u_diagonal.len();
         if n == 0 {
             return f64::INFINITY;
         }
-        const PHI: f64 = 1.618_033_988_749_895;
-        let mut w: Vec<f64> = (0..n)
-            .map(|i| {
-                let t = ((i + 1) * (i + 1)) as f64 * PHI;
-                t - t.floor() - 0.5
-            })
-            .collect();
+        let mut w = singularity_start_vector(n);
         let mut growth = 0.0;
         for _ in 0..LU_SINGULARITY_ITERATIONS {
             let w_norm = norm(&w);
@@ -677,9 +685,11 @@ impl SparseAssembly {
     ///    [`LU_SINGULARITY_BAND`] times the backward-error bound β of the factorization
     ///    ([`LuFactorization::backward_error_bound`]). If `A` is singular, `σ_min(L U) ≤ β`, so a
     ///    converged estimate refuses it, even with a consistent `b`; if the smallest singular
-    ///    value of `Â` exceeds `3β`, `σ̂ ≥ σ_min(L U) > 2β` and it is never refused. Between the two
-    ///    the matrix may be refused. That the inverse iteration has converged after
-    ///    [`LU_SINGULARITY_ITERATIONS`] steps is not proven. It decides for a singular system
+    ///    value of `Â` exceeds `3β`, `σ̂ ≥ σ_min(L U) > 2β` with solves in exact arithmetic, and
+    ///    it is not refused. Between the two the matrix may be refused. Neither the rounding of
+    ///    the solves nor the convergence of the inverse iteration after
+    ///    [`LU_SINGULARITY_ITERATIONS`] steps is bounded; both are measured, not proven, in
+    ///    docs/conformance.md, section 3e. It decides for a singular system
     ///    with a consistent `b`, whose answer passes 2 and 3 with an arbitrary component in the
     ///    null space; an inconsistent one fails 2 first;
     /// 5. the estimated reciprocal condition number of `Â = R A C` in the 1-norm, from solves
@@ -1000,5 +1010,61 @@ mod tests {
         assert_eq!(pattern.neighbours(0), Some(&[1][..]));
         assert_eq!(pattern.neighbours(1), Some(&[0, 2][..]));
         assert_eq!(pattern.neighbours(2), Some(&[1][..]));
+    }
+
+    /// Review finding of 3 December 2026: the row scale 2⁻¹⁰⁰⁰ took `t` below the normal range
+    /// before the column scale 2¹⁰²² brought it back, which lost 3 % of `Â₀₁`. The single power
+    /// `2⁻¹⁰⁰⁰⁺¹⁰²² = 2²²` is exact: `t · 2²²` is normal.
+    #[test]
+    fn equilibration_is_exact_when_the_row_scale_alone_would_underflow() {
+        let t = (1.0 + 2f64.powi(-5) + 2f64.powi(-20)) * 2f64.powi(-70);
+        let a = assembly(2, &[(0, 0, 2f64.powi(1000)), (0, 1, t), (1, 0, 1.0)]);
+        let equilibrated = Equilibrated::new(&StoredMatrix::from_rows(&a.rows));
+        assert_eq!(equilibrated.row_scale, [2f64.powi(-1000), 1.0]);
+        assert_eq!(equilibrated.column_scale, [1.0, 2f64.powi(1022)]);
+        // Column 1 holds the single entry of row 0.
+        assert_eq!(&equilibrated.rows[2..], &[0]);
+        assert_eq!(
+            equilibrated.values[2].to_bits(),
+            (t * 2f64.powi(22)).to_bits()
+        );
+    }
+
+    /// Review finding of 3 December 2026: the entry 0.5 beside `f64::MAX` scales below the normal
+    /// range, which used to switch all scaling off, after which column 1 overflowed and the
+    /// well-conditioned system was refused. Rows 0 and 1 give `2 x₀ + 0.5 = 2` and `x₂ = 1`.
+    #[test]
+    fn one_entry_below_the_normal_range_keeps_the_equilibration() {
+        let m = f64::MAX;
+        let a = assembly(
+            3,
+            &[
+                (0, 0, 1.0),
+                (0, 1, m),
+                (0, 2, 0.5),
+                (1, 0, 1.0),
+                (1, 1, -m),
+                (2, 2, 1.0),
+            ],
+        );
+        let (x, record) = a.solve_lu(&[1.0, 1.0, 1.0], "s", "u");
+        assert_eq!(record.stop_reason, StopReason::Converged, "{record:?}");
+        assert_eq!((x[0], x[2]), (0.75, 1.0));
+        assert!((x[1] * m + 0.25).abs() <= 1e-12, "x₁ M = {}", x[1] * m);
+    }
+
+    /// Review finding of 3 December 2026: for `diag(10¹⁶⁰, 10⁻¹⁶⁰)` with b = (1, 1),
+    /// `‖A₀‖∞ ‖x‖∞ = 10³²⁰` overflows; τ₀ is infinite, and the row, sent to `ω₂` with an infinite
+    /// denominator, made ω NaN and refused the solve. It now keeps `ω₁`.
+    #[test]
+    fn an_overflowing_tau_keeps_the_row_in_omega_one() {
+        for solve in [SparseAssembly::solve_lu, SparseAssembly::solve_direct] {
+            let a = assembly(2, &[(0, 0, 1e160), (1, 1, 1e-160)]);
+            let (x, record) = solve(a, &[1.0, 1.0], "s", "u");
+            assert_eq!(record.stop_reason, StopReason::Converged, "{record:?}");
+            assert_eq!(x, [1e-160, 1e160]);
+            assert_eq!(record.componentwise_backward_error, Some(0.0));
+            assert_eq!(record.backward_error_omega2, Some(0.0));
+        }
     }
 }

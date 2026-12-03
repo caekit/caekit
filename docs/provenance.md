@@ -90,16 +90,24 @@
   copied.
 - The sparse LU of `caekit-numerics` is the left-looking factorization of J. R. Gilbert and
   T. Peierls, "Sparse partial pivoting in time proportional to arithmetic operations", SIAM J.
-  Sci. Stat. Comput. 9(5), 862–874, 1988, with its columns ordered by the pattern of AᵀA, whose
-  Cholesky factor bounds the LU factors under row pivoting (A. George and E. Ng, "Symbolic
-  factorization for sparse Gaussian elimination with partial pivoting", SIAM J. Sci. Stat.
-  Comput. 8(6), 877–898, 1987). Its singularity test uses the backward error bound of LU
-  factorization in N. J. Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed.,
-  SIAM 2002, theorem 9.3. The reciprocal pivot growth is that of LAPACK `dgesvx.f`; the
-  power-of-two equilibration follows the idea of LAPACK `dgeequb.f`, which was not opened.
-  It is written from these descriptions; no code of CSparse, KLU or UMFPACK (LGPL or GPL) is
-  used. The bibliographic data of these three papers are recalled and not yet checked against
-  the publications.
+  Sci. Stat. Comput. 9(5), 862–874, 1988 (DOI 10.1137/0909058), with its columns ordered by
+  the pattern of AᵀA, whose Cholesky factor bounds the LU factors under row pivoting (A. George
+  and E. G. Ng, "An implementation of Gaussian elimination with partial pivoting for sparse
+  systems", SIAM J. Sci. Stat. Comput. 6(2), 390–409, 1985, DOI 10.1137/0906028; see also
+  their "Symbolic factorization for sparse Gaussian elimination with partial pivoting", SIAM
+  J. Sci. Stat. Comput. 8(6), 877–898, 1987, DOI 10.1137/0908072). Its singularity test adapts
+  the backward error bound of LU factorization, `|ΔA| ≤ γₙ |L̂||Û|`, of N. J. Higham, *Accuracy
+  and Stability of Numerical Algorithms*, 2nd ed., SIAM 2002, theorem 9.3: the sparse form with
+  γₘ, m the largest number of entries in a row of L, is CAEKit's, because each entry of L and
+  U is an inner product of at most m terms (docs/conformance.md, section 3e). The reciprocal
+  pivot growth is that of LAPACK `dgesvx.f`; the power-of-two equilibration follows the idea
+  of LAPACK `dgeequb.f`, which was not opened. It is written from these descriptions; no code
+  of CSparse, KLU or UMFPACK (LGPL or GPL) is used. The bibliographic data of the three papers
+  were checked against index records (the SIAM DOI pages and their abstracts) in an
+  independent review on 3 December 2026, which moved the AᵀA result from the 1987 paper to
+  the 1985 one; the publications themselves were not opened. The numbering and statement of
+  Higham's theorem 9.3, and of the lemma 8.4 that its proof uses, were checked only through
+  secondary sources that cite them.
 - The bibliographic data of the papers cited for the direct solver were checked in an
   independent review on 2 December 2026: against the BibTeX files of SuiteSparse (AMD, LDL,
   CHOLMOD), the reference blocks of the Reference-LAPACK routines and the DOI records found by
