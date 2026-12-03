@@ -59,11 +59,11 @@ fn scale_for(largest: f64) -> f64 {
 }
 
 /// `value · 2^exponent`, applied in steps of at most `2^±1022` that all move the magnitude in
-/// the same direction, so that every intermediate lies between `value` and the result. The
-/// result is therefore exact whenever it is a normal number, whatever the range of the two
-/// scales that make up `exponent`. A result below the normal range is rounded to a subnormal
-/// number with an absolute error below `2⁻¹⁰⁷⁴`: each step rounds by at most `2⁻¹⁰⁷⁵` and
-/// halves, at least, the error of the steps before it.
+/// the same direction, so that every intermediate lies between `value` and the exact result. The
+/// result is therefore exact whenever the exact value `value · 2^exponent` is a normal number,
+/// whatever the range of the two scales that make up `exponent`. An exact value below the normal
+/// range is rounded, possibly up to `2⁻¹⁰²²`, with an absolute error below `2⁻¹⁰⁷⁴`: each step
+/// rounds by at most `2⁻¹⁰⁷⁵` and halves, at least, the error of the steps before it.
 fn scale_by_power_of_two(mut value: f64, mut exponent: i32) -> f64 {
     while exponent != 0 {
         let step = exponent.clamp(-1022, 1022);
@@ -227,7 +227,7 @@ fn normal_equations_pattern(matrix: &StoredMatrix) -> SymmetricPattern {
 impl SparseAssembly {
     /// The column order of [`SparseAssembly::solve_lu`]: the approximate minimum degree order of
     /// the pattern of `AᵀA`, which bounds the fill of an LU with row pivoting independently of
-    /// the pivots chosen (George and Ng 1987, cited in docs/provenance.md). It depends on the
+    /// the pivots chosen (George and Ng 1985, cited in docs/provenance.md). It depends on the
     /// stored positions only, so a sequence of systems with the same pattern, such as the Newton
     /// steps of one nonlinear solve, can compute it once and pass it to
     /// [`SparseAssembly::solve_lu_ordered`].
@@ -1054,10 +1054,11 @@ mod tests {
     }
 
     /// Review finding of 3 December 2026: for `diag(10¹⁶⁰, 10⁻¹⁶⁰)` with b = (1, 1),
-    /// `‖A₀‖∞ ‖x‖∞ = 10³²⁰` overflows; τ₀ is infinite, and the row, sent to `ω₂` with an infinite
-    /// denominator, made ω NaN and refused the solve. It now keeps `ω₁`.
+    /// `‖A₀‖∞ ‖x‖∞ = 10³²⁰` overflows, and the row, sent to `ω₂` with an infinite denominator,
+    /// made ω NaN and refused the solve. Its `ω₂` denominator is now `f64::MAX`, and the exact
+    /// answer has ω = 0.
     #[test]
-    fn an_overflowing_tau_keeps_the_row_in_omega_one() {
+    fn an_overflowing_row_norm_keeps_a_finite_omega() {
         for solve in [SparseAssembly::solve_lu, SparseAssembly::solve_direct] {
             let a = assembly(2, &[(0, 0, 1e160), (1, 1, 1e-160)]);
             let (x, record) = solve(a, &[1.0, 1.0], "s", "u");
@@ -1065,6 +1066,29 @@ mod tests {
             assert_eq!(x, [1e-160, 1e160]);
             assert_eq!(record.componentwise_backward_error, Some(0.0));
             assert_eq!(record.backward_error_omega2, Some(0.0));
+        }
+    }
+
+    /// Review of 3 December 2026: rows 0 and 1 are rows of `ω₂` with a finite `τᵢ`, but their
+    /// `ω₂` denominator `2⁹⁷⁶ + f64::MAX` overflowed and made ω NaN, which refused the exact,
+    /// representable answer `(2⁹⁷⁵, 2⁹⁷⁵, f64::MAX)`; the denominator is now `f64::MAX`.
+    #[test]
+    fn an_overflowing_omega_two_denominator_keeps_a_finite_omega() {
+        for solve in [SparseAssembly::solve_lu, SparseAssembly::solve_direct] {
+            let a = assembly(
+                3,
+                &[
+                    (0, 0, 1.0),
+                    (0, 1, -1.0),
+                    (1, 0, -1.0),
+                    (1, 1, 2.0),
+                    (2, 2, 0.25),
+                ],
+            );
+            let p = 2f64.powi(975);
+            let (x, record) = solve(a, &[0.0, p, 0.25 * f64::MAX], "s", "u");
+            assert_eq!(record.stop_reason, StopReason::Converged, "{record:?}");
+            assert_eq!(x, [p, p, f64::MAX]);
         }
     }
 }

@@ -71,8 +71,10 @@ version 1 of the model document keeps its meaning across all of them.
   binary64, so wasm32 agrees with native, and no longer overflows, beyond 65 535 unknowns.
 - The direct solves and the conformance criterion C3 use the sparse backward error of
   Arioli, Demmel and Duff (ω = max(ω₁, ω₂)), so that a homogeneous constraint row no longer
-  pins ω at 1. A row whose threshold τᵢ overflows keeps ω₁, so such a solve is no longer
-  refused with a NaN ω. The optional record fields `backward_error_omega2` and
+  pins ω at 1. τᵢ is formed so that it overflows only when its exact value does, and a
+  denominator that overflows is replaced by `f64::MAX`, an underestimate, so that ω stays an
+  upper bound: a representable answer near the overflow threshold is no longer refused with a
+  NaN ω, and a wrong one is still refused. The optional record fields `backward_error_omega2` and
   `static_regularization` report its second part and the regularization.
 - `Convergence::new`, and the optional record fields `pivot_breakdown_row`,
   `reciprocal_condition_estimate` and `componentwise_backward_error` of a direct solve in the

@@ -94,9 +94,10 @@ pub const SPARSE_BACKWARD_ERROR_FACTOR: f64 = 1000.0;
 /// The denominators of the sparse backward error of Arioli, Demmel and Duff (1989): row i keeps
 /// `(|A| |x| + |b|)ᵢ` (a row of `ω₁`) unless it is positive and at most
 /// `τᵢ = 1000 n ε (‖Aᵢ‖∞ ‖x‖∞ + |bᵢ|)`, with ε = [`LAPACK_EPS`]; then it takes
-/// `(|A| |x|)ᵢ + ‖Aᵢ‖∞ ‖x‖∞` (a row of `ω₂`), and the second vector marks it. A row whose `τᵢ`
-/// overflows keeps `ω₁`: the `ω₂` denominator would be infinite, and `ω₁`, with the smaller
-/// denominator, is the stricter measure.
+/// `(|A| |x|)ᵢ + ‖Aᵢ‖∞ ‖x‖∞` (a row of `ω₂`), and the second vector marks it. `τᵢ` is formed
+/// with its small factor first, so that it overflows only when its exact value does. A
+/// denominator that overflows is replaced by `f64::MAX`, which understates it, so the ratio stays
+/// an upper bound of the exact one.
 pub fn sparse_denominators(a: &SparseMatrix, x: &[f64], b: &[f64]) -> (Vec<f64>, Vec<bool>) {
     let n = a.size();
     let x_norm = vector_norm_inf(x);
@@ -106,12 +107,12 @@ pub fn sparse_denominators(a: &SparseMatrix, x: &[f64], b: &[f64]) -> (Vec<f64>,
             let row_max = a.row(row).1.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
             let row_norm = row_max * x_norm;
             let componentwise = magnitude[row] + b[row].abs();
-            let tau =
-                SPARSE_BACKWARD_ERROR_FACTOR * n as f64 * LAPACK_EPS * (row_norm + b[row].abs());
-            if componentwise > 0.0 && componentwise <= tau && tau.is_finite() {
-                (magnitude[row] + row_norm, true)
+            let factor = SPARSE_BACKWARD_ERROR_FACTOR * n as f64 * LAPACK_EPS;
+            let tau = factor * row_max * x_norm + factor * b[row].abs();
+            if componentwise > 0.0 && componentwise <= tau {
+                ((magnitude[row] + row_norm).min(f64::MAX), true)
             } else {
-                (componentwise, false)
+                (componentwise.min(f64::MAX), false)
             }
         })
         .unzip()

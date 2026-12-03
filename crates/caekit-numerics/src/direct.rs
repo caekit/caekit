@@ -142,7 +142,11 @@ impl StoredMatrix {
     /// is at most `τᵢ = 1000 n u (‖Aᵢ‖∞ ‖x‖∞ + |bᵢ|)`; then it takes `(|A| |x|)ᵢ + ‖Aᵢ‖∞ ‖x‖∞` (the
     /// rows of `ω₂`), whose backward perturbation may also change the zeros of row i. The third
     /// vector marks the rows of `ω₂`. A row whose componentwise denominator is 0 has a zero
-    /// residual and counts as exact either way. A row whose `τᵢ` overflows keeps `ω₁`.
+    /// residual and counts as exact either way. `τᵢ` is formed with its small factor first, so
+    /// that it overflows only when its exact value exceeds `f64::MAX`, and then every finite
+    /// componentwise denominator is below it. A denominator that overflows is replaced by
+    /// `f64::MAX`: its exact value is larger, so the ratio `|rᵢ| / f64::MAX` is an upper bound
+    /// of the exact one and never accepts what the exact denominator would refuse.
     pub(crate) fn residual_and_scale(
         &self,
         x: &[f64],
@@ -164,17 +168,19 @@ impl StoredMatrix {
                     });
             let row_norm = self.row_max[row] * x_norm;
             let componentwise = magnitude + b_row.abs();
-            let tau =
-                SPARSE_BACKWARD_ERROR_FACTOR * n as f64 * UNIT_ROUNDOFF * (row_norm + b_row.abs());
-            // An infinite τᵢ, from an overflowing ‖Aᵢ‖∞ ‖x‖∞, would make the ω₂ denominator
-            // infinite; the row keeps ω₁, whose denominator is the smaller, so the stricter one.
-            let is_second = componentwise > 0.0 && componentwise <= tau && tau.is_finite();
+            // The small factor first, so that τᵢ overflows only when its exact value does.
+            let factor = SPARSE_BACKWARD_ERROR_FACTOR * n as f64 * UNIT_ROUNDOFF;
+            let tau = factor * self.row_max[row] * x_norm + factor * b_row.abs();
+            let is_second = componentwise > 0.0 && componentwise <= tau;
             residual.push(b_row - product);
-            denominator.push(if is_second {
+            let chosen = if is_second {
                 magnitude + row_norm
             } else {
                 componentwise
-            });
+            };
+            // An overflowing denominator exceeds f64::MAX exactly, so f64::MAX understates it and
+            // |rᵢ| / f64::MAX stays an upper bound of the row's ratio.
+            denominator.push(chosen.min(f64::MAX));
             second.push(is_second);
         }
         (residual, denominator, second)
@@ -217,11 +223,12 @@ impl StoredMatrix {
 /// `SAFE1 = nzᵢ · f64::MIN_POSITIVE` and `SAFE2 = SAFE1 / UNIT_ROUNDOFF`, a denominator above
 /// SAFE2 gives `|rᵢ| / denᵢ` and any other `(|rᵢ| + SAFE1) / (denᵢ + SAFE1)`.
 ///
-/// Two departures from DGERFS, the same as in the conformance suite's C3: a row whose residual is
-/// exactly 0 contributes 0, because it is solved exactly (DGERFS's guard gives it 1 when its
-/// denominator is 0, which would pin ω at 1 for a decoupled row with zero load); and a
-/// denominator that is not finite makes ω NaN, because the ratio then measures nothing. NaN
-/// when a ratio is NaN.
+/// Two departures from DGERFS: a row whose residual is exactly 0 contributes 0, because it is
+/// solved exactly (DGERFS's guard gives it 1 when its denominator is 0, which would pin ω at 1
+/// for a decoupled row with zero load), as in the conformance suite's C3; and a denominator that
+/// is not finite makes ω NaN, a guard only, because [`StoredMatrix::residual_and_scale`] caps
+/// every finite denominator at `f64::MAX`, so only a NaN in `x` or `b` reaches it. NaN when a
+/// ratio is NaN.
 pub(crate) fn componentwise_backward_error(
     matrix: &StoredMatrix,
     residual: &[f64],
@@ -1080,18 +1087,30 @@ mod tests {
         assert!(record.residual_threshold.is_some_and(|t| t < 1e-12));
     }
 
-    /// From the independent review: when `|A||x| + |b|` overflows, ω was 0 and the residual
-    /// threshold infinite, so any answer passed. Now ω is NaN and the solve is refused.
+    /// From the independent reviews: when `|A||x| + |b|` overflowed, ω was first 0 for any
+    /// answer, then NaN, which refused correct answers too. The overflowing denominator is now
+    /// `f64::MAX`, an underestimate, so the ratio bounds the exact one from above. The exact
+    /// answer `(1.2·10³⁰⁸, −1.2·10³⁰⁸)` is accepted. The wrong answer `(1.2·10³⁰⁸, −10³⁰⁸)` has
+    /// both denominators overflowing and the residual `(−0.1·10³⁰⁸, −0.2·10³⁰⁸)`, so
+    /// ω = 0.2·10³⁰⁸ / f64::MAX ≈ 0.11, far above the limit.
     #[test]
-    fn an_overflowing_scale_refuses_the_answer() {
+    fn an_overflowing_denominator_still_bounds_the_backward_error() {
         let mut assembly = SparseAssembly::new(2);
         for (row, column, value) in [(0, 0, 1.0), (0, 1, 0.5), (1, 0, 0.5), (1, 1, 1.0)] {
             assembly.add(row, column, value);
         }
-        let (x, record) = assembly.solve_direct(&[0.6e308, -0.6e308], "test", "1");
-        assert_eq!(record.stop_reason, StopReason::NumericalBreakdown);
-        assert!(x.iter().all(|&value| value == 0.0));
-        assert_eq!(record.componentwise_backward_error, None);
+        let b = [0.6e308, -0.6e308];
+        let matrix = StoredMatrix::from_rows(&assembly.rows);
+        let (x, record) = assembly.solve_direct(&b, "test", "1");
+        assert_eq!(record.stop_reason, StopReason::Converged, "{record:?}");
+        assert!((x[0] / 1.2e308 - 1.0).abs() <= 4.0 * f64::EPSILON, "{x:?}");
+        assert!((x[1] / -1.2e308 - 1.0).abs() <= 4.0 * f64::EPSILON, "{x:?}");
+        let (residual, scale, _) = matrix.residual_and_scale(&[1.2e308, -1.0e308], &b);
+        assert_eq!(scale, [f64::MAX, f64::MAX]);
+        let omega = componentwise_backward_error(&matrix, &residual, &scale);
+        assert_eq!(omega, residual[1].abs() / f64::MAX);
+        assert!((omega - 0.2e308 / f64::MAX).abs() <= 1e-15, "{omega}");
+        assert!(omega > backward_error_limit(&matrix, &scale));
     }
 
     /// The underflow guard counts the stored entries of the row plus one: a row with one entry
@@ -1236,5 +1255,26 @@ mod tests {
             let t = k as f64 * PHI;
             assert_eq!(w[i].to_bits(), (t - t.floor() - 0.5).to_bits(), "i = {i}");
         }
+    }
+
+    /// Review of 3 December 2026: with `τᵢ` formed as `1000 n u (‖Aᵢ‖∞ ‖x‖∞ + |bᵢ|)`, row 0
+    /// of this system overflowed `‖A₀‖∞ ‖x‖∞ = 3·10³¹⁰` and kept `ω₁` with the denominator
+    /// 2.5·10⁻³⁰⁷, which raised the DGET07 limit to about 8 and accepted the wrong answer
+    /// `(0, 1.5, 3·10¹⁰)`. The exact τ₀ ≈ 10²⁹⁸ is finite, so the row is a row of `ω₂`; its
+    /// overflowing denominator is `f64::MAX`, and the limit stays at the level of u.
+    #[test]
+    fn an_overflowing_row_norm_does_not_relax_the_limit() {
+        let mut assembly = SparseAssembly::new(3);
+        for (row, column, value) in [(0, 0, 1e300), (0, 1, 1e-307), (1, 1, 1.0), (2, 2, 1.0)] {
+            assembly.add(row, column, value);
+        }
+        let matrix = StoredMatrix::from_rows(&assembly.rows);
+        let b = [1e-307, 1.0, 1e10];
+        let (residual, scale, second) = matrix.residual_and_scale(&[0.0, 1.5, 3e10], &b);
+        assert!(second[0]);
+        assert_eq!(scale[0], f64::MAX);
+        let limit = backward_error_limit(&matrix, &scale);
+        assert!(limit < 1e-13, "{limit}");
+        assert!(componentwise_backward_error(&matrix, &residual, &scale) > limit);
     }
 }

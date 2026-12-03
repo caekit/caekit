@@ -61,7 +61,7 @@ In C1 to C5, C9 and C10, ε is LAPACK's `DLAMCH('Epsilon')` = 2⁻⁵³ (`criter
 |---|---|---|---|---|
 | C1 | Solution residual ratio ‖b−Ax‖₁ / (‖A‖₁‖x‖₁ε), with no factor n; 0 for n = 0 and 1/ε if ‖A‖ or ‖x‖ is 0, as DGET02. CAEKit adds: 0 when the recomputed residual is exactly 0, so that an exact zero answer (b = 0) is not judged wrong | < THRESH | direct solvers | DGET02 [V] |
 | C2 | Normwise backward error η = ‖b−Ax‖ / (‖A‖‖x‖+‖b‖) | direct: η/ε < THRESH, with ∞-norms. Iterative: the recomputed ‖b−Ax‖₂ ≤ max(atol, rtol‖b‖₂) plus the C12 allowance, at the suite's required rtol = 1e-10 and atol = 0, whatever the solver declares. The reported ∞-norm η of an iterative answer is then at most √n·rtol, because ‖r‖∞ ≤ ‖r‖₂ and ‖b‖₂ ≤ √n‖b‖∞ | all solvers | Rigal–Gaches 1967 [S]; Higham 2002 Thm 7.1 [S] |
-| C3 | Sparse backward error ω = max(ω₁, ω₂) of Arioli, Demmel and Duff (1989): ω₁ = maxᵢ \|b−Ax\|ᵢ / (\|A\|\|x\|+\|b\|)ᵢ, the componentwise error, over the rows whose denominator exceeds τᵢ = 1000 n ε (‖Aᵢ‖∞‖x‖∞ + \|bᵢ\|) or whose τᵢ overflows; ω₂ = maxᵢ \|b−Ax\|ᵢ / ((\|A\|\|x\|)ᵢ + ‖Aᵢ‖∞‖x‖∞) over the others (decided on 2 December 2026, [ROADMAP](ROADMAP.md#decisions-taken)). With the DGERFS SAFE1/SAFE2 guard. DGERFS sets NZ = N+1 in its code; using row nnz + 1 is a CAEKit adaptation. A second one: a row whose residual is exactly 0 gives 0, where DGERFS's guard gives 1 for a zero denominator | DGET07-2 form < THRESH for direct solvers, with the largest row count + 1 in place of N + 1 for the same reason, and AXBI taken over the nonzero entries of \|A\|\|x\|+\|b\|; report-only for iterative solvers (decision 3) | all solvers | Oettli–Prager 1964 [S]; dgerfs.f, dget07.f [V] |
+| C3 | Sparse backward error ω = max(ω₁, ω₂) of Arioli, Demmel and Duff (1989): ω₁ = maxᵢ \|b−Ax\|ᵢ / (\|A\|\|x\|+\|b\|)ᵢ, the componentwise error, over the rows whose denominator exceeds τᵢ = 1000 n ε (‖Aᵢ‖∞‖x‖∞ + \|bᵢ\|) ; ω₂ = maxᵢ \|b−Ax\|ᵢ / ((\|A\|\|x\|)ᵢ + ‖Aᵢ‖∞‖x‖∞) over the others (decided on 2 December 2026, [ROADMAP](ROADMAP.md#decisions-taken)). τᵢ is formed with its small factor first, so that it overflows only when its exact value does; a denominator that overflows is replaced by `f64::MAX`, which understates it, so the ratio stays an upper bound (3 December 2026). With the DGERFS SAFE1/SAFE2 guard. DGERFS sets NZ = N+1 in its code; using row nnz + 1 is a CAEKit adaptation. A second one: a row whose residual is exactly 0 gives 0, where DGERFS's guard gives 1 for a zero denominator | DGET07-2 form < THRESH for direct solvers, with the largest row count + 1 in place of N + 1 for the same reason, and AXBI taken over the nonzero entries of \|A\|\|x\|+\|b\|; report-only for iterative solvers (decision 3) | all solvers | Oettli–Prager 1964 [S]; dgerfs.f, dget07.f [V] |
 | C4 | Reconstruction ratio ‖PAPᵀ − LDLᵀ‖₁ / (n‖A‖₁ε) (LU form: PAQ − LU). In addition, every entry outside the predicted pattern must be exactly 0. Factors with a value that is not finite are malformed, and a NaN in A gives a NaN ratio, which fails | < THRESH | factorizations | DGET01/DPOT01/DSYT01 [V] |
 | C5 | Forward error ‖x−x*‖∞·RCOND / (‖x*‖∞ε), with RCOND **exact** (analytic, or from an explicit inverse as DCHKGE does), not estimated | < THRESH | manufactured x* | DGET04, dchkge.f [V] |
 | C6 | Inertia (n₊, n₋, n₀) of D equals the analytic count exactly. Count each 2×2 block by its eigenvalues, with the sign of its determinant ac − b² decided exactly from the mantissas and exponents: a rounded determinant can have the wrong sign, for example 0 instead of −2⁻⁵⁴ for [[3, 1], [1, fl(1/3)]] [T]. Bunch–Kaufman blocks give (1,1), threshold 2×2 pivots need not. A pivot that is not finite is a malformed factor | exact integers | indefinite LDLᵀ | Sylvester; Bunch–Kaufman 1977 [S] |
@@ -346,21 +346,23 @@ the tests are in `tests/lu.rs`.
 | Agreement with the simplicial LDLᵀ on the symmetric positive definite must-solve problems with a known ‖A⁻¹‖∞ | Within the exact bound of section 3c on all of them [T] | Agree |
 | C11 | Golden run digests of G6 3D k = 4 s = 10, G11 pinned m = 20 γ = 5 and G5 KKT k = 3, bitwise equal natively and under wasm32-wasip1 [T] | Equal |
 
-- **The singularity test.** The computed factors are exact for `P Â Q + E` with
-  `|E| ≤ γₘ |L||U|`, adapted from Higham 2002, theorem 9.3 (`γₙ`), with m the largest number
-  of entries in a row of L, its unit diagonal included: entry (i, j) of `L U` is a sum of at
-  most `min(i, j)` products, one per entry of row i of L that pairs with an entry of column j
-  of U, so at most m terms, and the proof of the theorem (its lemma 8.4) holds for any order
-  of the sums. Hence `‖E‖₂ ≤ β = γₘ √(‖|L||U|‖₁ ‖|L||U|‖∞)`. If A is singular,
-  `σ_min(L U) ≤ β`. The estimate σ̂ comes from 8 steps of inverse iteration with `(LU)⁻ᵀ(LU)⁻¹` from a fixed vector.
-  With solves in exact arithmetic it is at least `σ_min(L U)`, so a matrix with
-  `σ_min(Â) > 3β` is not refused (σ̂ > 2β), and a singular matrix is refused once the
-  iteration has converged. Neither condition is proven for the computed iteration: its solves
-  are rounded, by an amount that this derivation does not bound, and its convergence after 8 steps depends on the start vector, whose component along the smallest
-  singular vector could be much smaller than in these cases. The boundary cases above measure
-  both. β also bounds the error against the stored Â, which differs from `R A C` only in
-  entries below the normal range (by less than 2⁻¹⁰⁷⁴ each). The maintainer approved the band
-  2β on the condition that it is measured, not presented as proven.
+- **The singularity test.** The computed factors are exact for `P Â Q + E` with `|E| ≤ γₘ
+  |L||U|`, adapted from Higham 2002, theorem 9.3 (`γₙ`), with m the largest number of entries
+  in a row of L, its unit diagonal included: entry (i, j) of `L U` is a sum of at most `min(i,
+  j)` products, one per entry of row i of L that pairs with an entry of column j of U, so at
+  most m terms, and the proof of the theorem (its lemma 8.4) holds for any order of the sums.
+  Hence `‖E‖₂ ≤ β = γₘ √(‖|L||U|‖₁ ‖|L||U|‖∞)`, under the assumption of Higham's model that no
+  product underflows. If A is singular, so is `R A C`, and Â differs from it only in entries
+  below the normal range, by less than 2⁻¹⁰⁷⁴ each, so `σ_min(L U) ≤ β + √nnz(A) · 2⁻¹⁰⁷⁴`; the
+  band 2β absorbs the second term unless β itself is near the underflow range. The estimate σ̂
+  comes from 8 steps of inverse iteration with `(LU)⁻ᵀ(LU)⁻¹` from a fixed vector. With solves
+  in exact arithmetic it is at least `σ_min(L U)`, so a matrix with `σ_min(Â) > 3β` is not
+  refused (σ̂ > 2β), and a singular matrix is refused once the iteration has converged. Neither
+  condition is proven for the computed iteration: its solves are rounded, by an amount that
+  this derivation does not bound, and its convergence after 8 steps depends on the start
+  vector, whose component along the smallest singular vector could be much smaller than in
+  these cases. The boundary cases above measure both. The maintainer approved the band 2β on
+  the condition that it is measured, not presented as proven.
 - **Gates that decide nothing in the suite.** A factorization that completes on a singular
   matrix does so because rounding left a small pivot, so the matrix is numerically nonsingular,
   the refined answer is large and its backward error small: the sparse backward error and C1,
@@ -380,8 +382,15 @@ the tests are in `tests/lu.rs`.
   Wilkinson's matrix shows. The singularity test refuses some nonsingular systems near
   `σ_min(Â) ≈ β`, such as the scaled Hilbert matrix n = 12. One dense row makes the pattern
   of `AᵀA` dense, so its ordering costs O(n²) memory and time; no dense-row detection exists
-  yet. A system whose `|A||x| + |b|` overflows has an infinite backward-error denominator and
-  is refused, even when its answer is representable.
+  yet. Where `|A||x| + |b|` or `‖Aᵢ‖∞‖x‖∞` overflows, the backward-error denominator is
+  replaced by `f64::MAX`: ω is then an upper bound, larger than the exact one, so such a
+  system can be refused although its answer is accurate. With scales near `2^±1000`, from
+  rows or columns whose entries are near the ends of the range, an intermediate of the
+  triangular solves can overflow although the answer is representable; the solve is then
+  refused with a NaN backward error. In the 32 000 random matrices of the independent review
+  of 3 December 2026 (four seeds of 8 000, n ≤ 60, with extreme values), this was the one
+  refusal of a well-conditioned system left after its fixes; none of them accepted a wrong
+  answer.
 - **Time.** The file takes 1.6 s natively and 4.0 s under WASI, debug (libtest's own times,
   same machine as above).
 
