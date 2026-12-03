@@ -39,11 +39,34 @@ thread_local! {
 /// during it on this thread, in call order. A system whose assembly or settings were invalid is
 /// not solved and not recorded. Calls nest: an inner `capture` takes the systems of its own
 /// `run`, and the outer one resumes afterwards.
+///
+/// If `run` panics, the state of the enclosing capture, or none, is restored as the panic
+/// unwinds, so a caught panic leaves no recording behind.
 pub fn capture<R>(run: impl FnOnce() -> R) -> (R, Vec<CapturedSystem>) {
-    let outer = CAPTURED.with(|cell| cell.borrow_mut().replace(Vec::new()));
+    let mut scope = Scope {
+        outer: Some(CAPTURED.with(|cell| cell.borrow_mut().replace(Vec::new()))),
+    };
     let result = run();
-    let systems = CAPTURED.with(|cell| std::mem::replace(&mut *cell.borrow_mut(), outer));
-    (result, systems.unwrap_or_default())
+    (result, scope.restore().unwrap_or_default())
+}
+
+/// Restores the enclosing capture when a [`capture`] ends, normally or by a panic.
+struct Scope {
+    outer: Option<Option<Vec<CapturedSystem>>>,
+}
+
+impl Scope {
+    /// Puts the enclosing state back and returns the systems of this capture.
+    fn restore(&mut self) -> Option<Vec<CapturedSystem>> {
+        let outer = self.outer.take()?;
+        CAPTURED.with(|cell| std::mem::replace(&mut *cell.borrow_mut(), outer))
+    }
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        self.restore();
+    }
 }
 
 pub(crate) fn is_active() -> bool {
@@ -97,6 +120,27 @@ mod tests {
         let values: Vec<f64> = outer.iter().map(|s| s.entries[0].2).collect();
         assert_eq!(values, [2.0, 4.0]);
         assert_eq!(outer[0].solution, [1.0]);
+        assert!(!is_active());
+    }
+
+    #[test]
+    fn a_caught_panic_restores_the_enclosing_capture() {
+        let ((), outer) = capture(|| {
+            solve_once(2.0);
+            let caught = std::panic::catch_unwind(|| {
+                capture(|| {
+                    solve_once(3.0);
+                    panic!("inside the inner capture");
+                })
+            });
+            assert!(caught.is_err());
+            solve_once(4.0);
+        });
+        let values: Vec<f64> = outer.iter().map(|s| s.entries[0].2).collect();
+        assert_eq!(values, [2.0, 4.0]);
+        assert!(!is_active());
+        let caught = std::panic::catch_unwind(|| capture(|| panic!("outermost")));
+        assert!(caught.is_err());
         assert!(!is_active());
     }
 }

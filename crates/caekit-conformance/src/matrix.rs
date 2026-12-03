@@ -374,8 +374,9 @@ mod tests {
     #[test]
     fn the_inverse_norm_bound_covers_the_exact_norm_and_refuses_a_poor_inverse() {
         let a = diagonal(&[4.0, 0.5, 2.0]);
-        // ‖A⁻¹‖∞ = 2 exactly. An exact inverse gives R = 0, so the bound exceeds 2 only by its
-        // slack 1 + 6ε, well below the 1e-14 allowed.
+        // ‖A⁻¹‖∞ = 2 exactly. An exact inverse has zero computed residuals, but each column adds
+        // its rounding bound 3ε · 2, so ‖R‖∞ ≤ 6ε (1 + 6ε) and the bound is
+        // 2 (1 + 6ε) / (1 − 6ε) ≈ 2 (1 + 12ε) (measured: 12ε), well below the 1e-14 allowed.
         let exact = |j: usize| {
             let mut x = vec![0.0; 3];
             x[j] = 1.0 / a.row(j).1[0];

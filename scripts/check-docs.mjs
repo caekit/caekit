@@ -291,11 +291,11 @@ for (const [, include] of doctests.matchAll(/include_str!\("([^"]+)"\)/g)) {
 if (requireFile("CHANGELOG.md", "release notes come from it") && !/^## \[Unreleased\]$/m.test(read("CHANGELOG.md"))) {
   problem("CHANGELOG.md has no '## [Unreleased]' section");
 }
-// CLAUDE.md imports AGENTS.md and may add one section on conversation with the maintainer;
-// rules for code and documentation live in AGENTS.md alone.
+// CLAUDE.md imports AGENTS.md and may add one section on conversation with the maintainer,
+// with no further heading or import; rules for code and documentation live in AGENTS.md alone.
 if (
   requireFile("CLAUDE.md", "it points Claude Code at AGENTS.md") &&
-  !/^@AGENTS\.md\n(\n## Talking with the maintainer\n(?![\s\S]*\n#)[\s\S]*)?$/.test(read("CLAUDE.md").trim() + "\n")
+  !/^@AGENTS\.md\n(\n## Talking with the maintainer\n(?![\s\S]*\n {0,3}[#@])[\s\S]*)?$/.test(read("CLAUDE.md").trim() + "\n")
 ) {
   problem("CLAUDE.md must contain '@AGENTS.md' and at most the section '## Talking with the maintainer': the rules live in AGENTS.md");
 }

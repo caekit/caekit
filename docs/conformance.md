@@ -29,9 +29,10 @@ derived, with the command that reproduces it. Each figure carries a mark:
 - **[T]**: asserted by a committed test of `crates/caekit-conformance`, derived in the
   rustdoc or comment next to the assertion. The command is
   `cargo test --locked -p caekit-conformance --test <file>`, with the file named in the
-  row; the local tier adds `--release` and `-- --ignored`. A figure marked **[T, read]**
-  was read from a temporary print of that test and is gated there by a bound, not asserted
-  exactly.
+  row; the local tier adds `--release` and `-- --ignored`. A test of another crate is named
+  with its own command where it is cited. A figure marked **[T, read]** was read from a print
+  of that test, temporary unless the test prints it, and is gated there by a bound, not
+  asserted exactly.
 - **[V]**: a survey or fact-check opened the source (GitHub mirrors, crates.io or repository
   files). The LAPACK routines behind the criteria were opened again for the implementation.
 - **[S]**: the bibliographic data comes from a search listing only.
@@ -441,7 +442,7 @@ the tests are in `tests/lu.rs`.
 | Mesh conformance (valid blocks pass, single faults fail with the JSON path of the field, no panic) | `tests/mesh_conformance.rs`, the first tests of caekit-mesh. They found that region errors did not name the field, which is fixed. The cell volumes of the valid blocks sum to 1 within a bound derived per mesh (at most 104ε for k ≤ 4; worst measured error 26ε) [T] | Uses `generate::mesh::unit_cube` |
 | Collection matrices | `scripts/fetch-matrices.mjs`: pinned SHA-256 manifest, gitignored cache, loud failure on mismatch; read by `#[ignore]` local tests | run-wasi.mjs preopens only `examples/` and passes no environment [V], so these cannot run in WASI CI unless embedded |
 | Golden hashes | Committed constants next to the test that checks them, each with the rule that it changes only with a stated reason | Bitwise equal natively and under WASI |
-| Agreement on the reference models | `crates/caekit/tests/direct_agreement.rs`, a dev-dependency of `caekit` on this crate and on the feature `system-capture` of caekit-numerics, which records the systems the conjugate gradient solves ([3c](#agreement-on-the-reference-models)) | The feature is off in every build that is not a test of `caekit`, and it never changes a result |
+| Agreement on the reference models | `crates/caekit/tests/direct_agreement.rs`, a dev-dependency of `caekit` on this crate and on the feature `system-capture` of caekit-numerics, which records the systems the conjugate gradient solves ([3c](#agreement-on-the-reference-models)) | The feature is off by default and in every build without the tests of `caekit`, such as `cargo build -p caekit-cli` and the published packages. Cargo unifies features within one invocation, so a workspace build that includes those tests (`cargo test --workspace`) compiles it into every crate, inactive outside `capture`; it never changes a result |
 | Matrix-level timings | `caekit-bench --direct` times every stage of the direct solver on generated matrices of this crate ([benchmarks.md](benchmarks.md#direct-solver)) | Speed is compared only after accuracy passes |
 | Direct-solver stop reasons | `NumericalBreakdown`, with the optional record fields `pivot_breakdown_row`, `reciprocal_condition_estimate` and `componentwise_backward_error` ([model.md](model.md#numerical-stages)). `harness::Ldlt` passes the pivot row to `harness::Run` for C8 | Follows the ROADMAP decision on [stage verification records](ROADMAP.md#decisions-taken), which settled the open decision "Convergence of non-iterative stages" |
 
