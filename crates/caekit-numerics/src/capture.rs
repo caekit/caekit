@@ -123,6 +123,8 @@ mod tests {
         assert!(!is_active());
     }
 
+    // wasm32-wasip1 aborts on a panic, so there is nothing to catch there.
+    #[cfg(panic = "unwind")]
     #[test]
     fn a_caught_panic_restores_the_enclosing_capture() {
         let ((), outer) = capture(|| {
