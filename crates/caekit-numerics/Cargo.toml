@@ -16,5 +16,10 @@ serde.workspace = true
 [dev-dependencies]
 serde_json.workspace = true
 
+[features]
+# Test support only, off by default: `capture` records the systems that the conjugate gradient
+# solves. Enable it from [dev-dependencies] only; it never changes a result.
+system-capture = []
+
 [lints]
 workspace = true

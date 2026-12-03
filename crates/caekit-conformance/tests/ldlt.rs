@@ -525,8 +525,8 @@ fn run_digests_match_the_golden_values() {
     }
 }
 
-/// Solver-level agreement of the direct and the iterative solve, ahead of the roadmap's
-/// comparison on the reference models. `A (x_cg − x_ldlt) = r_ldlt − r_cg` exactly, so
+/// Solver-level agreement of the direct and the iterative solve; the same check on the systems
+/// of the reference models is `crates/caekit/tests/direct_agreement.rs`. `A (x_cg − x_ldlt) = r_ldlt − r_cg` exactly, so
 /// `‖x_cg − x_ldlt‖∞ ≤ ‖A⁻¹‖∞ (‖r_ldlt‖∞ + ‖r_cg‖∞)` with exact residuals; each computed
 /// residual entry is within `SparseMatrix::residual_rounding_bounds` of the exact one, and the
 /// bound itself is formed with a relative margin of 4ε for its own rounding.
@@ -544,16 +544,9 @@ fn the_direct_and_the_iterative_answers_agree() {
             continue;
         }
         let a = &problem.matrix;
-        let exact_residual_bound = |x: &[f64]| {
-            let residual = a.residual(x, &problem.rhs);
-            let rounding = a.residual_rounding_bounds(x, &problem.rhs);
-            residual
-                .iter()
-                .zip(&rounding)
-                .fold(0.0_f64, |bound, (r, e)| bound.max(r.abs() + e))
-        };
         let bound = inverse_norm
-            * (exact_residual_bound(&direct.run.x) + exact_residual_bound(&iterative.run.x))
+            * (a.residual_norm_inf_bound(&direct.run.x, &problem.rhs)
+                + a.residual_norm_inf_bound(&iterative.run.x, &problem.rhs))
             * (1.0 + 4.0 * f64::EPSILON);
         let difference: Vec<f64> = direct
             .run

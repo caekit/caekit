@@ -221,10 +221,49 @@ are in `tests/ldlt.rs`.
 | Scaled Hilbert n = 14, 16, 18 | Refused by a nonpositive pivot or an RCOND estimate below 2⁻⁵³ [T] | Refusal |
 | The threshold itself | `rcond = 2⁻⁵³` is accepted, the next smaller double and NaN are refused; `D [[1, c], [c, 1]] D` with `D = diag(2^s, 2^−s)`, s = 0 and 20, is accepted at c = 1 − 2⁻⁴⁸ (RCOND ≈ 2⁻⁴⁹, estimated within 1e-12 of the exact (1 − c)/(1 + c)) and refused by the estimate at c = 1 − 2⁻⁵³ (RCOND ≈ 2⁻⁵⁴) whatever the scaling [T, unit tests of `caekit-numerics`] | Verified answer; refusal |
 | Agreement with the conjugate gradient, the 27 must-solve problems with a known ‖A⁻¹‖∞ | `‖x_ldlt − x_cg‖∞ ≤ ‖A⁻¹‖∞ (‖r_ldlt‖∞ + ‖r_cg‖∞)` with each residual widened by its rounding bound, an exact consequence of `A (x_cg − x_ldlt) = r_ldlt − r_cg`; it holds on all 27 [T] | Agree |
+| Agreement with the conjugate gradient on the reference models, the 9 systems that they solve with it | The same bound, with ‖A⁻¹‖∞ bounded from above as below; it holds on all 9 ([below](#agreement-on-the-reference-models)) [T] | Agree |
 | Nonsymmetric 2×2 [[2, 1], [−1, 2]] | The factorization reads the lower triangle, so it factors [[2, −1], [−1, 2]]; ω = 0.45 against the whole matrix refuses the answer [T; value T, read] | Refusal |
 | Nonsymmetric 3×3 with a decoupled row of zero load, from the independent review | Before the fix, the zero row of \|A\|\|x\|+\|b\| pinned ω at 1 and made the acceptance unit about 1, so the answer to the lower triangle came back converged and the harness judged it wrong. Now the row counts as exact, and refinement against the whole matrix reaches the true answer; no run is judged wrong [T] | Verified answer or refusal |
 | C8 in natural order: empty row and column (4 cases), zeroed columns First, Last and FromMiddle on G2 1D k = 8 and 3D k = 3, singular [[1, 1], [1, 1]] | Breakdown at the predicted pivot, checked by the harness [T] | Refusal at the right pivot |
 | C11 | Golden run digests of G1 k = 8, G2 2D k = 16, G4 k = 4 and Hilbert n = 10 in the minimum degree order, bitwise equal natively and under wasm32-wasip1 [T] | Equal |
+
+### Agreement on the reference models
+
+`crates/caekit/tests/direct_agreement.rs` solves every reference model and records each
+system that a stage hands to the conjugate gradient, through `capture` of `caekit-numerics`
+(feature `system-capture`, enabled only for the tests of `caekit`; it never changes a result).
+It then solves the same system with `SparseAssembly::solve_direct`. The check:
+
+```text
+difference = max |x_cg − x_direct|
+bound      = upper_bound(‖A⁻¹‖∞) · (residual_bound(x_cg) + residual_bound(x_direct)) · (1 + 4ε)
+require difference ≤ bound
+```
+
+It is the bound of the solver-level row above. Here no exact ‖A⁻¹‖∞ is known, so
+`SparseMatrix::inverse_norm_inf_upper_bound` bounds it from above with refined LDLᵀ solves
+X of the unit vectors: with R = I − A X, ‖A⁻¹‖∞ ≤ ‖X‖∞ / (1 − ‖R‖∞), the test requiring
+‖R‖∞ < 1/2. The test also pins the list of systems and the SHA-256 of the direct answers,
+bitwise equal natively and under WASI. Measured with
+`cargo test -p caekit --test direct_agreement --locked -- --nocapture` [T, read]:
+
+| Model / stage | Unknowns | ‖x‖∞ | ‖x_cg − x_direct‖∞ | Bound |
+|---|---|---|---|---|
+| axial_bar / elastic_equilibrium | 5 | 5.000e-5 | 1.355e-20 | 1.007e-17 |
+| cooling_channel / unit_gradient_axial_momentum | 32 | 1.250e-2 | 1.214e-17 | 2.101e-14 |
+| elastic_solid / solid_elastic_equilibrium | 12 | 1.000e-4 | 6.776e-20 | 5.846e-17 |
+| heat_conduction / solid_heat_conduction | 1 | 5.000e1 | 0 | 1.332e-13 |
+| laminar_channel / unit_gradient_axial_momentum | 32 | 1.250e-2 | 1.214e-17 | 2.101e-14 |
+| multimaterial_heat_conduction / solid_heat_conduction | 4 | 1.000e0 | 1.110e-16 | 1.641e-14 |
+| multimaterial_heat_conduction / solid_interface_equilibration | 1 | 3.553e-15 | 0 | 9.466e-30 |
+| thermoelastic_solid / solid_heat_conduction | 4 | 0 | 0 | 9.881e-320 |
+| thermoelastic_solid / solid_elastic_equilibrium | 8 | 7.800e-6 | 3.388e-21 | 5.646e-19 |
+
+The largest difference is 0.7 % of its bound. The evidence is limited: the systems are small,
+three are trivial (two of one unknown; the thermal stage of `thermoelastic_solid` has a zero
+right-hand side), and the two momentum systems are the same system. The coupled energy stage
+of `cooling_channel` is a partitioned Gauss-Seidel iteration, not a conjugate gradient, and is
+not compared.
 
 - **RCOND of the equilibrated matrix, acceptance on the original system.** Decision 4
   refuses a solve with RCOND < ε. Only the condition estimate uses the equilibrated matrix;
@@ -402,6 +441,7 @@ the tests are in `tests/lu.rs`.
 | Mesh conformance (valid blocks pass, single faults fail with the JSON path of the field, no panic) | `tests/mesh_conformance.rs`, the first tests of caekit-mesh. They found that region errors did not name the field, which is fixed. The cell volumes of the valid blocks sum to 1 within a bound derived per mesh (at most 104ε for k ≤ 4; worst measured error 26ε) [T] | Uses `generate::mesh::unit_cube` |
 | Collection matrices | `scripts/fetch-matrices.mjs`: pinned SHA-256 manifest, gitignored cache, loud failure on mismatch; read by `#[ignore]` local tests | run-wasi.mjs preopens only `examples/` and passes no environment [V], so these cannot run in WASI CI unless embedded |
 | Golden hashes | Committed constants next to the test that checks them, each with the rule that it changes only with a stated reason | Bitwise equal natively and under WASI |
+| Agreement on the reference models | `crates/caekit/tests/direct_agreement.rs`, a dev-dependency of `caekit` on this crate and on the feature `system-capture` of caekit-numerics, which records the systems the conjugate gradient solves ([3c](#agreement-on-the-reference-models)) | The feature is off in every build that is not a test of `caekit`, and it never changes a result |
 | Matrix-level timings | `caekit-bench --direct` times every stage of the direct solver on generated matrices of this crate ([benchmarks.md](benchmarks.md#direct-solver)) | Speed is compared only after accuracy passes |
 | Direct-solver stop reasons | `NumericalBreakdown`, with the optional record fields `pivot_breakdown_row`, `reciprocal_condition_estimate` and `componentwise_backward_error` ([model.md](model.md#numerical-stages)). `harness::Ldlt` passes the pivot row to `harness::Run` for C8 | Follows the ROADMAP decision on [stage verification records](ROADMAP.md#decisions-taken), which settled the open decision "Convergence of non-iterative stages" |
 

@@ -94,6 +94,9 @@ for (const variant of kinds) {
   if (!read("crates/caekit/tests/model_identity.rs").includes(`"../../../examples/${kind}.json"`)) {
     problem(`crates/caekit/tests/model_identity.rs does not freeze the digest of ${example}`);
   }
+  if (!read("crates/caekit/tests/direct_agreement.rs").includes(`"../../../examples/${kind}.json"`)) {
+    problem(`crates/caekit/tests/direct_agreement.rs does not compare the direct solver on ${example}`);
+  }
   if (!readme.includes(`(${page})`) || !readme.includes(`\`${kind}\``)) {
     problem(`README.md: the physics table has no row for \`${kind}\` that links ${page}`);
   }
@@ -288,8 +291,13 @@ for (const [, include] of doctests.matchAll(/include_str!\("([^"]+)"\)/g)) {
 if (requireFile("CHANGELOG.md", "release notes come from it") && !/^## \[Unreleased\]$/m.test(read("CHANGELOG.md"))) {
   problem("CHANGELOG.md has no '## [Unreleased]' section");
 }
-if (requireFile("CLAUDE.md", "it points Claude Code at AGENTS.md") && read("CLAUDE.md").trim() !== "@AGENTS.md") {
-  problem("CLAUDE.md must contain only '@AGENTS.md': the rules live in one file");
+// CLAUDE.md imports AGENTS.md and may add one section on conversation with the maintainer;
+// rules for code and documentation live in AGENTS.md alone.
+if (
+  requireFile("CLAUDE.md", "it points Claude Code at AGENTS.md") &&
+  !/^@AGENTS\.md\n(\n## Talking with the maintainer\n(?![\s\S]*\n#)[\s\S]*)?$/.test(read("CLAUDE.md").trim() + "\n")
+) {
+  problem("CLAUDE.md must contain '@AGENTS.md' and at most the section '## Talking with the maintainer': the rules live in AGENTS.md");
 }
 for (const file of ["AGENTS.md", "CONTRIBUTING.md", "SECURITY.md", "docs/ARCHITECTURE.md", "docs/CAPABILITIES.md", "docs/RELEASING.md", "docs/ROADMAP.md", "docs/VISION.md", "docs/examples.md", "docs/model.md", "docs/provenance.md", "docs/python.md", "docs/wasm.md", "llms.txt"]) {
   requireFile(file, "AGENTS.md refers to it");

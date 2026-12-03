@@ -87,6 +87,10 @@ against the code. Link to them; do not copy them here.
 - Edition 2024. The minimum Rust version is `rust-version` in `Cargo.toml`. Raise it only
   on purpose, in a change of its own.
 - `unsafe` is forbidden outside the binding crates, where only the binding macros use it.
+- Library crates hold no global or thread-local state. The one exception is test support
+  behind a Cargo feature that is off by default, enabled only from `[dev-dependencies]`,
+  scoped to a closure on the calling thread, and unable to change a result, such as
+  `system-capture` of `caekit-numerics`.
 - Dependencies point downward only, as [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) draws
   them. Domain crates do not depend on each other; coupling between physics lives in
   `caekit::physics`. The command-line tool, the bindings and any future graphical
@@ -107,7 +111,7 @@ same change, not later.
 
 | When you change | Update in the same change |
 | --- | --- |
-| A physics kind, new or existing | `docs/physics/<kind>.md` (assumptions, equations, discretization, analytical reference, measured errors, commands), `examples/<kind>.json`, `crates/caekit/tests/<kind>.rs`, the CLI test, `scripts/verify-reference-cases.mjs`, `crates/caekit/tests/model_identity.rs`, the physics tables in `README.md` and `crates/caekit/README.md`, its entry in `docs/CAPABILITIES.md`, `llms.txt`, `docs/provenance.md`, `CHANGELOG.md` |
+| A physics kind, new or existing | `docs/physics/<kind>.md` (assumptions, equations, discretization, analytical reference, measured errors, commands), `examples/<kind>.json`, `crates/caekit/tests/<kind>.rs`, the CLI test, `scripts/verify-reference-cases.mjs`, `crates/caekit/tests/model_identity.rs`, `crates/caekit/tests/direct_agreement.rs`, the physics tables in `README.md` and `crates/caekit/README.md`, its entry in `docs/CAPABILITIES.md`, `llms.txt`, `docs/provenance.md`, `CHANGELOG.md` |
 | What a capability supports, does not support or has verified | `docs/CAPABILITIES.md` and the physics page |
 | The product scope, the priorities or the description of CAEKit | `docs/VISION.md`, `docs/ROADMAP.md`, the introduction of `README.md`, `llms.txt`, the opening paragraphs of the four package READMEs, and the descriptions in `crates/caekit/Cargo.toml`, `crates/caekit-py/pyproject.toml` and `crates/caekit-wasm/build.mjs` |
 | A worked example | `docs/examples.md`, where it is executed; the example table in `README.md` |

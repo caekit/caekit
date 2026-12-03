@@ -49,7 +49,11 @@ version 1 of the model document keeps its meaning across all of them.
   backward error, here and in the conformance suite's C3. A pivot that is not positive, an estimated reciprocal
   condition number below 2⁻⁵³ or an inaccurate answer refuses the solve with no field. No
   physics kind uses it yet. `caekit-bench --direct` measures every stage on generated
-  matrices.
+  matrices. On every system that the reference models solve with the conjugate gradient, it
+  agrees with the conjugate gradient within a rigorous bound.
+- `caekit-numerics`: the feature `system-capture`, off by default and for tests only, whose
+  `capture` records the systems that the conjugate gradient solves on the calling thread. It
+  never changes a result.
 - `caekit-numerics`: `SparseAssembly::solve_quasidefinite` and `UnknownSign`, a regularized
   quasidefinite LDLᵀ for symmetric indefinite systems whose unknowns the caller declares
   positive or negative, such as saddle point and constraint systems. It refines and judges the

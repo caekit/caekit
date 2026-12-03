@@ -154,12 +154,15 @@ symmetric positive definite systems. The release capabilities need more. In orde
       ([done](conformance.md#3c-simplicial-ldl-factorization): verified on every symmetric positive definite
       problem of the suite whose equilibrated condition estimate is at least 2⁻⁵³, refuses the
       others with the reason, and is
-      [benchmarked](benchmarks.md#direct-solver). One item stays open, so it is not marked
-      done: no physics kind uses it yet, so its agreement with the conjugate gradient on the
-      reference models, an exit criterion below, is not measured (it agrees at solver level on
-      27 suite problems). The WASI run is verified in CI on Node.js 24, every WASI test target
-      and reference case passing; an older Node.js of the development environment crashed in
-      V8's garbage collector in one debug physics test, which CI does not reproduce.
+      [benchmarked](benchmarks.md#direct-solver). It agrees with the conjugate gradient on
+      all nine systems that the reference models solve with it, within a rigorous bound
+      rather than a tolerance ([3c](conformance.md#agreement-on-the-reference-models)). The
+      systems are small, at most 32 unknowns and three of them trivial, so this checks that the
+      two solvers see the same system and give the same answer, not their behaviour at scale;
+      the coupled energy stage of `cooling_channel` is a partitioned Gauss-Seidel iteration
+      and not part of the comparison. The WASI run is verified in CI on Node.js 24, every WASI
+      test target and reference case passing; an older Node.js of the development environment
+      crashed in V8's garbage collector in one debug physics test, which CI does not reproduce.
    3. Symmetric indefinite systems with a known sign structure, the Stokes saddle point of
       laminar flow and constraint systems, by a regularized quasidefinite LDLᵀ
       ([decided](#decisions-taken); [implemented](conformance.md#3d-regularized-quasidefinite-ldl-factorization):

@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "system-capture")]
+pub mod capture;
 mod direct;
 mod lu;
 mod ordering;
@@ -304,7 +306,15 @@ impl SparseAssembly {
         if self.invalid || rhs.len() != self.rows.len() || settings.validate().is_err() {
             return (vec![0.0; self.rows.len()], stats);
         }
-        pcg(&CsrMatrix::from_rows(self.rows), rhs, settings, stats)
+        // Cloned before `from_rows` consumes the rows, only while a capture is active.
+        #[cfg(feature = "system-capture")]
+        let captured = capture::is_active().then(|| self.rows.clone());
+        let (x, stats) = pcg(&CsrMatrix::from_rows(self.rows), rhs, settings, stats);
+        #[cfg(feature = "system-capture")]
+        if let Some(rows) = captured {
+            capture::record(&rows, rhs, &x, &stats);
+        }
+        (x, stats)
     }
 }
 

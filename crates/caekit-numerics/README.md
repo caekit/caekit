@@ -29,6 +29,9 @@ It has no dependency on any physics crate:
 - `ConstrainedSystem` eliminates prescribed unknowns symmetrically before the solve and
   returns the full vector.
 - `LinearSettings` holds the stopping tolerances and the iteration limit.
+- The feature `system-capture`, off by default, is test support: `capture::capture` records
+  the systems that the conjugate gradient solves, so that a test can solve them again with
+  another method. Enable it from `[dev-dependencies]` only.
 - `Convergence` records the stage, the stop reason, the residual history and the final
   residual recomputed as `||b − Ax||₂`, and for a direct solve the pivot breakdown, the
   condition estimate and the componentwise backward error. A stage that stops without
