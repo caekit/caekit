@@ -528,6 +528,15 @@ fn the_singularity_test_is_reliable_at_its_boundary() {
         if sigma > beta && sigma <= 3.0 * beta {
             let refused = verdict == Verdict::HonestRefusal;
             assert_eq!(refused, estimate <= LU_SINGULARITY_BAND * beta, "{name}");
+            // The decided band, written out so that a changed constant fails: with the measured
+            // bound σ̂ ≤ 1.05 σ, `1.05 σ ≤ 2β` is refused, and `σ > 2β` is accepted as σ̂ ≥ σ.
+            // Blocks [6, 1000] (σ ≈ 1.5β) and [10, 1000] (σ ≈ 2.5β) fall on either side.
+            if 1.05 * sigma <= 2.0 * beta {
+                assert_eq!(verdict, Verdict::HonestRefusal, "{name}");
+            }
+            if sigma > 2.0 * beta {
+                assert_eq!(verdict, Verdict::VerifiedAnswer, "{name}");
+            }
         }
     }
 }
