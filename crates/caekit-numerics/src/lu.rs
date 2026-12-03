@@ -2,6 +2,8 @@
 //! pivoting by rows, refinement, a condition estimate, a singularity test and the acceptance of
 //! the answer on the original system.
 
+use core::cmp::Ordering;
+
 use crate::direct::{
     ACCEPTANCE_THRESHOLD, FactorizationError, MAX_REFINEMENT_STEPS, RefinedSolution, StoredMatrix,
     UNIT_ROUNDOFF, backward_error_limit, breakdown, condition_is_acceptable,
@@ -113,9 +115,9 @@ impl Equilibrated {
             }
         }
         let mut column_max = vec![0.0_f64; n];
-        for row in 0..n {
+        for (row, &scale) in row_scale.iter().enumerate() {
             for (column, value) in matrix.row(row) {
-                column_max[column] = column_max[column].max((row_scale[row] * value).abs());
+                column_max[column] = column_max[column].max((scale * value).abs());
             }
         }
         let mut column_scale: Vec<f64> = column_max
@@ -155,11 +157,11 @@ impl Equilibrated {
         let mut rows = vec![0; entries];
         let mut values = vec![0.0; entries];
         let mut next = offsets[..n].to_vec();
-        for row in 0..n {
+        for (row, &scale) in row_scale.iter().enumerate() {
             for (column, value) in matrix.row(row) {
                 let p = next[column];
                 rows[p] = row;
-                values[p] = row_scale[row] * value * column_scale[column];
+                values[p] = scale * value * column_scale[column];
                 next[column] += 1;
             }
         }
@@ -451,10 +453,9 @@ impl LuFactorization {
         let gamma = m * UNIT_ROUNDOFF / (1.0 - m * UNIT_ROUNDOFF);
         // ‖|L||U|‖₁ = max over columns of 1ᵀ|L||U|; ‖|L||U|‖∞ = max over rows of |L||U| 1.
         let mut l_column_sums = vec![1.0_f64; n];
-        for k in 0..n {
-            for p in self.l_offsets[k]..self.l_offsets[k + 1] {
-                l_column_sums[k] += self.l_values[p].abs();
-            }
+        for (k, sum) in l_column_sums.iter_mut().enumerate() {
+            let column = &self.l_values[self.l_offsets[k]..self.l_offsets[k + 1]];
+            *sum = column.iter().fold(*sum, |sum, value| sum + value.abs());
         }
         let mut norm_one = 0.0_f64;
         let mut u_row_sums: Vec<f64> = self.u_diagonal.iter().map(|d| d.abs()).collect();
@@ -467,9 +468,9 @@ impl LuFactorization {
             norm_one = norm_one.max(sum);
         }
         let mut lu_row_sums = u_row_sums.clone();
-        for k in 0..n {
+        for (k, &u_row_sum) in u_row_sums.iter().enumerate() {
             for p in self.l_offsets[k]..self.l_offsets[k + 1] {
-                lu_row_sums[self.l_rows[p]] += self.l_values[p].abs() * u_row_sums[k];
+                lu_row_sums[self.l_rows[p]] += self.l_values[p].abs() * u_row_sum;
             }
         }
         let norm_inf = lu_row_sums.into_iter().fold(0.0_f64, f64::max);
@@ -778,7 +779,8 @@ impl SparseAssembly {
         // 4. Singularity.
         let beta = factor.backward_error_bound();
         let sigma = factor.smallest_singular_value_estimate();
-        if n > 0 && !(sigma > LU_SINGULARITY_BAND * beta) {
+        // A NaN estimate is refused as well, hence no `<=`.
+        if n > 0 && sigma.partial_cmp(&(LU_SINGULARITY_BAND * beta)) != Some(Ordering::Greater) {
             let diagnostic = format!(
                 "the estimated smallest singular value of the factors, {sigma:e}, is not above \
                  {LU_SINGULARITY_BAND} times their backward-error bound {beta:e}: the matrix is \

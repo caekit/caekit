@@ -367,8 +367,8 @@ the tests are in `tests/lu.rs`.
   the predicted index. Where rounding leaves a small pivot instead, the singularity test
   refuses without an index.
 - **Limits.** The fill depends on the values through the pivots; the approximate minimum
-  degree order of `AᵀA` does not see them. The factorization takes about ten times as long
-  as the simplicial LDLᵀ on the same symmetric positive definite matrix
+  degree order of `AᵀA` does not see them. The factorization takes 13.7 times as long as the
+  simplicial LDLᵀ on the same symmetric positive definite matrix, G1 at k = 16
   ([benchmarks.md](benchmarks.md#direct-solver)), so the symmetric capabilities keep the
   LDLᵀ. τ = 2⁻³ allows a growth of up to 9 per step; large growth is refused, not solved, as
   Wilkinson's matrix shows. The singularity test refuses some nonsingular systems near
