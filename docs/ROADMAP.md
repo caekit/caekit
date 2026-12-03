@@ -172,7 +172,8 @@ symmetric positive definite systems. The release capabilities need more. In orde
       ([decided](#decisions-taken); [implemented](conformance.md#3e-sparse-lu-factorization):
       a left-looking LU with threshold partial pivoting, verified on every nonsingular problem
       of the suite that it accepts, refusing singular and near-singular ones, and
-      [benchmarked](benchmarks.md#direct-solver); its independent review is still to come).
+      [benchmarked](benchmarks.md#direct-solver); reviewed independently and fuzzed on 3 December
+      2026, with its findings fixed).
    5. Supernodal factorization, once the benchmarks show that the simplicial
       factorization limits the reference models. It is not a release requirement.
 3. **Finite-element building blocks** in a new crate `caekit-fem`, below the domain crates:
